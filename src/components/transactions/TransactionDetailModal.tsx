@@ -71,7 +71,6 @@ const metadataRows = (metadata: unknown): [string, string][] => {
   }
   if (!obj || typeof obj !== "object") return [];
   return Object.entries(obj as Record<string, unknown>)
-    // The decline reason gets its own callout, so don't repeat it here.
     .filter(([k]) => !REJECTION_REASON_KEYS.includes(k))
     .filter(([, v]) => v !== null && v !== undefined && v !== "" && typeof v !== "object")
     .map(([k, v]) => [humanize(k), String(v)]);
