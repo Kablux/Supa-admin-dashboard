@@ -8,9 +8,9 @@ import {
   rejectTransaction,
 } from "../../api/xhrHelper";
 import {
+  ApprovalQueueStatus,
   Transaction,
   TransactionAnalyticsResponse,
-  PendingApprovalResponse,
   TransactionDetail,
   TransactionsResponse,
 } from "../../types/common.types";
@@ -31,6 +31,8 @@ interface TransactionsState {
   isAnalyticsLoading: boolean;
   error: string | null;
   view: TransactionsView;
+  /** Which review queue the withdrawals view shows: awaiting approval or declined. */
+  withdrawalStatus: ApprovalQueueStatus;
   pendingWithdrawalCount: number;
   /** id of the transaction currently being approved/rejected, if any */
   actionInFlightId: string | null;
@@ -49,6 +51,7 @@ const initialState: TransactionsState = {
   isAnalyticsLoading: false,
   error: null,
   view: "all",
+  withdrawalStatus: "pending_approval",
   pendingWithdrawalCount: 0,
   actionInFlightId: null,
 };
@@ -58,8 +61,8 @@ const applyResolvedTransaction = (state: TransactionsState, updated: Transaction
   const id = updated?.id || fallbackId;
   const wasPending = state.items.some((t) => t.id === id && t.status === PENDING_APPROVAL_STATUS);
 
-  if (state.view === "withdrawals") {
-    // The queue only shows pending items, so resolved ones leave it.
+  if (state.view === "withdrawals" && state.withdrawalStatus === "pending_approval") {
+    // The pending queue only shows pending items, so resolved ones leave it.
     const before = state.items.length;
     state.items = state.items.filter((t) => t.id !== id);
     if (state.items.length < before) state.totalCount = Math.max(0, state.totalCount - 1);
@@ -70,7 +73,7 @@ const applyResolvedTransaction = (state: TransactionsState, updated: Transaction
     }
   }
 
-  if (wasPending || state.view === "withdrawals") {
+  if (wasPending) {
     state.pendingWithdrawalCount = Math.max(0, state.pendingWithdrawalCount - 1);
   }
 };
@@ -91,6 +94,10 @@ const transactionsSlice = createSlice({
     },
     setTransactionsView: (state, action: PayloadAction<TransactionsView>) => {
       state.view = action.payload;
+      state.currentPage = 1;
+    },
+    setWithdrawalStatus: (state, action: PayloadAction<ApprovalQueueStatus>) => {
+      state.withdrawalStatus = action.payload;
       state.currentPage = 1;
     },
   },
@@ -124,8 +131,10 @@ const transactionsSlice = createSlice({
         state.isLoading = true;
         state.error = null;
       })
-      .addCase(fetchPendingApprovals.fulfilled, (state, action: PayloadAction<PendingApprovalResponse>) => {
-        if (state.view !== "withdrawals") return;
+      .addCase(fetchPendingApprovals.fulfilled, (state, action) => {
+        // Ignore late responses for a view or queue the admin has already left.
+        const requested = action.meta.arg?.status ?? "pending_approval";
+        if (state.view !== "withdrawals" || requested !== state.withdrawalStatus) return;
         state.isLoading = false;
         state.items = (action.payload.results || []).map(normalizePendingRow);
         state.totalCount = action.payload.count || 0;
@@ -173,5 +182,6 @@ const transactionsSlice = createSlice({
   },
 });
 
-export const { setCurrentPage, setPageSize, setAnalyticsRange, setTransactionsView } = transactionsSlice.actions;
+export const { setCurrentPage, setPageSize, setAnalyticsRange, setTransactionsView, setWithdrawalStatus } =
+  transactionsSlice.actions;
 export default transactionsSlice.reducer;
