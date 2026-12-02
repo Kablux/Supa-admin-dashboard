@@ -225,20 +225,6 @@ export const fetchRideRequestDetails =
     },
   );
 
-// export const fetchRideRequestsSummary = createAsyncThunk(
-//   "rideRequests/fetchSummary",
-//   async (_, { rejectWithValue }) => {
-//     try {
-//       const data = await getRideRequestsSummary();
-//       return data.data; // Return just the inner "data" object for easier state management
-//     } catch (error: any) {
-//       return rejectWithValue(
-//         error.response?.data?.message || "Failed to fetch ride requests summary"
-//       );
-//     }
-//   }
-// );
-
 export const fetchTransactionAnalytics = createAsyncThunk(
   "dashboard/fetchTransactionAnalytics",
   async (range: "week" | "month" | "year" = "month", { rejectWithValue }) => {
@@ -446,7 +432,7 @@ export const editBanner = createAsyncThunk<
 
 
 export const removeBanner = createAsyncThunk<
-  string,  
+  string,
   string,
   { rejectValue: string }
 >('banners/removeBanner', async (id, { rejectWithValue }) => {
@@ -585,7 +571,7 @@ export const toggleBannerActive = createAsyncThunk<
 });
 
 
-//////Promotions 
+//////Promotions
 export const fetchPromotions = createAsyncThunk(
   "promotions/fetchList",
   async (params: FetchPromotionsParams, { rejectWithValue }) => {
