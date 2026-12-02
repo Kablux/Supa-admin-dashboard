@@ -206,7 +206,10 @@ export interface PendingApprovalResponse {
   results: TransactionDetail[];
 }
 
+/** Review-queue status for the pending-approval endpoint. Backend defaults to pending_approval. */
+export type ApprovalQueueStatus = "pending_approval" | "rejected";
 export interface FetchPendingApprovalParams {
+  status?: ApprovalQueueStatus;
   page?: number;
   page_size?: number;
   search?: string;

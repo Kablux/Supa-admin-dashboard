@@ -28,6 +28,8 @@ import {
   isAwaitingApproval,
   isWithdrawal,
   recipientOf,
+  REJECTION_REASON_KEYS,
+  rejectionReasonOf,
   statusColors,
   walletOf,
 } from "./withdrawalConfig";
@@ -69,6 +71,7 @@ const metadataRows = (metadata: unknown): [string, string][] => {
   }
   if (!obj || typeof obj !== "object") return [];
   return Object.entries(obj as Record<string, unknown>)
+    .filter(([k]) => !REJECTION_REASON_KEYS.includes(k))
     .filter(([, v]) => v !== null && v !== undefined && v !== "" && typeof v !== "object")
     .map(([k, v]) => [humanize(k), String(v)]);
 };
@@ -202,6 +205,7 @@ export default function TransactionDetailModal({ transaction: seed, open, onClos
   };
 
   const meta = metadataRows(tx?.metadata);
+  const declineReason = rejectionReasonOf(tx);
   const balances = walletRows(tx);
   const linked = linkedRows(tx);
 
@@ -269,6 +273,30 @@ export default function TransactionDetailModal({ transaction: seed, open, onClos
                 This withdrawal is on hold. No money has been sent yet. Approving starts the bank transfer;
                 declining returns the amount and fee to the driver's available balance.
               </Typography>
+            </Box>
+          )}
+
+          {declineReason && (
+            <Box
+              sx={{
+                display: "flex",
+                gap: 1.25,
+                alignItems: "flex-start",
+                p: 1.5,
+                borderRadius: "10px",
+                backgroundColor: "rgba(239, 68, 68, 0.08)",
+                border: "1px solid rgba(239, 68, 68, 0.3)",
+              }}
+            >
+              <HighlightOffIcon sx={{ fontSize: 18, color: "#EF4444", mt: 0.25 }} />
+              <Box sx={{ minWidth: 0 }}>
+                <Typography sx={{ fontSize: 12, fontWeight: 600, color: "#EF4444", mb: 0.25 }}>
+                  Declined — reason
+                </Typography>
+                <Typography sx={{ fontSize: 13, color: "var(--text-primary)", lineHeight: 1.6, wordBreak: "break-word" }}>
+                  {declineReason}
+                </Typography>
+              </Box>
             </Box>
           )}
 
