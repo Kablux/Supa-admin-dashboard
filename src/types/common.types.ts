@@ -644,6 +644,39 @@ export interface RideRequestQueryParams {
   type?: string;
 }
 
+/* ---------------------- Ride request heatmap ---------------------- */
+
+/** Which location layer GET /ride-requests/heatmap/ returns. */
+export type HeatmapPointType = "all" | "pickup" | "destination";
+
+/** One H3 cell. `boundary` is the hexagon outline as [lat, lng] pairs. */
+export interface HeatmapCell {
+  cell: string;
+  lat: number;
+  lng: number;
+  count: number;
+  boundary: [number, number][];
+}
+
+export interface RideRequestHeatmapResponse {
+  resolution: number;
+  point_type: HeatmapPointType | string;
+  pickup: HeatmapCell[];
+  destination: HeatmapCell[];
+  summary: {
+    pickup_points: number;
+    destination_points: number;
+    pickup_cells: number;
+    destination_cells: number;
+  };
+}
+
+/** The heatmap supports the list filters except search, dispatch status, rider and driver. */
+export type RideRequestHeatmapParams = Pick<
+  RideRequestQueryParams,
+  "status" | "type" | "payment_method" | "period" | "created_at_after" | "created_at_before" | "is_scheduled" | "is_expired"
+> & { point_type?: HeatmapPointType };
+
 export interface PaginatedRideRequests {
   count: number;
   next: string | null;

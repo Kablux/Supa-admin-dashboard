@@ -72,7 +72,7 @@ export default function SettingsActionBar({
               color: "var(--text-secondary)",
               "&:hover": {
                 color: "var(--text-primary)",
-                backgroundColor: "rgba(255,255,255,0.03)",
+                backgroundColor: "var(--bg-card-hover)",
               },
             }}
           >
@@ -84,7 +84,6 @@ export default function SettingsActionBar({
           disabled={!isDirty || !!saving}
           sx={{
             textTransform: "none",
-            fontSize: 13.5,
             fontWeight: 600,
             borderRadius: "10px",
             px: 2.5,
@@ -92,10 +91,14 @@ export default function SettingsActionBar({
             color: "var(--text-primary)",
             border: "1px solid var(--border, rgba(255,255,255,0.15))",
             "&:hover": {
-              borderColor: "rgba(255,255,255,0.3)",
-              backgroundColor: "rgba(255,255,255,0.03)",
+              borderColor: "var(--text-muted)",
+              backgroundColor: "var(--bg-card-hover)",
             },
-            "&.Mui-disabled": { color: "rgba(255,255,255,0.3)" },
+            "&.Mui-disabled": {
+              color: "var(--text-secondary)",
+              borderColor: "var(--border)",
+              opacity: 0.7,
+            },
           }}
         >
           {saving === "continue" ? (
@@ -109,7 +112,6 @@ export default function SettingsActionBar({
           disabled={!isDirty || !!saving}
           sx={{
             textTransform: "none",
-            fontSize: 13.5,
             fontWeight: 700,
             borderRadius: "10px",
             px: 3,
@@ -122,7 +124,8 @@ export default function SettingsActionBar({
               boxShadow: "0 4px 12px rgba(255,215,0,0.25)",
             },
             "&.Mui-disabled": {
-              backgroundColor: "rgba(255,255,255,0.12)",
+              // --border is a visible grey in both themes (white at 12% vanished on light cards).
+              backgroundColor: "var(--border)",
               color: "var(--text-secondary)",
             },
           }}

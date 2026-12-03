@@ -1,5 +1,8 @@
 import React, { useEffect, useState, useMemo } from "react";
-import { Box, Button, Chip, Typography } from "@mui/material";
+import { useSearchParams } from "react-router-dom";
+import { Box, Button, ButtonBase, Chip, Typography } from "@mui/material";
+import TableRowsRoundedIcon from "@mui/icons-material/TableRowsRounded";
+import MapRoundedIcon from "@mui/icons-material/MapRounded";
 import PeopleIcon from "@mui/icons-material/People";
 import SearchIcon from "@mui/icons-material/Search";
 import VisibilityIcon from "@mui/icons-material/Visibility";
@@ -20,8 +23,19 @@ import RideRequestFilters, {
 import { setCurrentPage } from "../redux/slices/RideRequests";
 import RequestDetailModal from "../components/ride-request/RequestDetailModal";
 import ExportRideRequestsModal from "../components/ride-request/ExportRideRequestModal";
+import RideRequestHeatmap from "../components/ride-request/heatmap/RideRequestHeatmap";
 
 type UITabType = keyof typeof RIDE_REQUEST_TAB;
+type ViewMode = "table" | "map";
+
+const PERIOD_LABELS: Record<string, string> = {
+  today: "Today",
+  yesterday: "Yesterday",
+  this_week: "This week",
+  this_month: "This month",
+};
+
+const toBool = (val: string) => (val === "true" ? true : val === "false" ? false : undefined);
 
 export default function RideRequestPage() {
   const dispatch = useAppDispatch();
@@ -35,6 +49,20 @@ export default function RideRequestPage() {
 const [exportOpen, setExportOpen] = useState(false);
   const [filters, setFilters] =
     useState<RideRequestFilterState>(initialFilterState);
+
+  // Table / Map view lives in the URL (?view=map) so it survives reloads and can be shared.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view: ViewMode = searchParams.get("view") === "map" ? "map" : "table";
+  const setView = (next: ViewMode) =>
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (next === "map") params.set("view", "map");
+        else params.delete("view");
+        return params;
+      },
+      { replace: true },
+    );
 
   const requestsummary = useAppSelector(
     (state) => state.dashboard.requestsummary,
@@ -52,8 +80,8 @@ const [exportOpen, setExportOpen] = useState(false);
 
   // Handle the API fetching
   useEffect(() => {
-    const getBool = (val: string) =>
-      val === "true" ? true : val === "false" ? false : undefined;
+    // The map view loads its own data; skip the list request while it's showing.
+    if (view !== "table") return;
 
     dispatch(
       fetchRideRequests({
@@ -70,12 +98,47 @@ const [exportOpen, setExportOpen] = useState(false);
         dispatch_status: filters.dispatch_status || undefined,
         rider: filters.rider || undefined,
         driver: filters.driver || undefined,
-        is_scheduled: getBool(filters.is_scheduled),
-        is_expired: getBool(filters.is_expired),
-       
+        is_scheduled: toBool(filters.is_scheduled),
+        is_expired: toBool(filters.is_expired),
       }),
     );
-  }, [dispatch, currentPage, pageSize, searchQuery, activeTab, filters]);
+  }, [dispatch, currentPage, pageSize, searchQuery, activeTab, filters, view]);
+
+  // The heatmap endpoint accepts the list filters except search, dispatch status, rider and driver.
+  const heatmapParams = useMemo(
+    () => ({
+      status: RIDE_REQUEST_TAB[activeTab] || undefined,
+      type: filters.type || undefined,
+      payment_method: filters.payment_method || undefined,
+      period: filters.period || undefined,
+      created_at_after: filters.created_at_after || undefined,
+      created_at_before: filters.created_at_before || undefined,
+      is_scheduled: toBool(filters.is_scheduled),
+      is_expired: toBool(filters.is_expired),
+    }),
+    [activeTab, filters],
+  );
+
+  const heatmapIgnoredFilters = useMemo(
+    () =>
+      [
+        searchQuery.trim() && "Search",
+        filters.dispatch_status && "Dispatch status",
+        filters.rider && "Rider",
+        filters.driver && "Driver",
+      ].filter(Boolean) as string[],
+    [searchQuery, filters],
+  );
+
+  const heatmapScope = useMemo(() => {
+    const status = activeTab === "all" ? "All statuses" : activeTab.charAt(0).toUpperCase() + activeTab.slice(1);
+    const when = filters.period
+      ? PERIOD_LABELS[filters.period]
+      : filters.created_at_after || filters.created_at_before
+      ? "Custom range"
+      : "All time";
+    return `${status} · ${when}`;
+  }, [activeTab, filters]);
 
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSearchQuery(e.target.value);
@@ -220,7 +283,53 @@ const [exportOpen, setExportOpen] = useState(false);
           </Box>
 
           {/* New Filter Component Trigger */}
-             <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+             <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+          {/* Table / Map view switch */}
+          <Box
+            role="radiogroup"
+            aria-label="View"
+            sx={{
+              display: "flex",
+              p: 0.5,
+              gap: 0.5,
+              borderRadius: "10px",
+              backgroundColor: "rgba(255,255,255,0.03)",
+              border: "1px solid var(--border, rgba(255,255,255,0.12))",
+            }}
+          >
+            {(
+              [
+                { value: "table", label: "Table", icon: <TableRowsRoundedIcon sx={{ fontSize: 17 }} /> },
+                { value: "map", label: "Map", icon: <MapRoundedIcon sx={{ fontSize: 17 }} /> },
+              ] as const
+            ).map((option) => {
+              const selected = view === option.value;
+              return (
+                <ButtonBase
+                  key={option.value}
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setView(option.value)}
+                  sx={{
+                    height: 30,
+                    px: 1.5,
+                    gap: 0.75,
+                    borderRadius: "7px",
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: selected ? "#17130A" : "var(--text-secondary)",
+                    backgroundColor: selected ? "var(--accent-gold)" : "transparent",
+                    transition: "background-color .15s, color .15s",
+                    "&:hover": { color: selected ? "#17130A" : "var(--text-primary)" },
+                  }}
+                >
+                  {option.icon}
+                  {option.label}
+                </ButtonBase>
+              );
+            })}
+          </Box>
+          {view === "table" && (
           <Button
             onClick={() => setExportOpen(true)}
             startIcon={<FileDownloadRoundedIcon sx={{ fontSize: 18 }} />}
@@ -242,6 +351,7 @@ const [exportOpen, setExportOpen] = useState(false);
           >
             Export
           </Button>
+          )}
           <RideRequestFilters filters={filters} onChange={handleFiltersChange} />
         </Box>
         </Box>
@@ -297,17 +407,24 @@ const [exportOpen, setExportOpen] = useState(false);
         )}
       </Box>
 
-      {/* Ride Request Table */}
-      <RideRequestTable
-        isLoading={isLoading}
-        rideRequestList={rideRequestList}
-        totalCount={totalCount}
-        currentPage={currentPage}
-        pageSize={pageSize}
-        onPageChange={handleChangePage}
-        onPageSizeChange={handlePageSizeChange}
-        onViewRequest={(rideId) => setSelectedRideRequestId(rideId)}
-      />
+      {view === "map" ? (
+        <RideRequestHeatmap
+          params={heatmapParams}
+          scope={heatmapScope}
+          ignoredFilters={heatmapIgnoredFilters}
+        />
+      ) : (
+        <RideRequestTable
+          isLoading={isLoading}
+          rideRequestList={rideRequestList}
+          totalCount={totalCount}
+          currentPage={currentPage}
+          pageSize={pageSize}
+          onPageChange={handleChangePage}
+          onPageSizeChange={handlePageSizeChange}
+          onViewRequest={(rideId) => setSelectedRideRequestId(rideId)}
+        />
+      )}
 
       {/*Render the details modal here */}
       <RequestDetailModal

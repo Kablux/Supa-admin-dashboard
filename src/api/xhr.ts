@@ -53,6 +53,8 @@ import {
   ReferralQueryParams,
   RideRequestDetail,
   RideRequestQueryParams,
+  RideRequestHeatmapParams,
+  RideRequestHeatmapResponse,
   RideRequestSummaryResponse,
   RiderSummaryData,
   RideTypePricing,
@@ -284,6 +286,18 @@ export async function getRideRequests(
     params: cleanQueryParams(params),
   });
 
+  return data;
+}
+
+/** Pickup / destination request counts aggregated into H3 cells. */
+export async function getRideRequestHeatmap(
+  params: RideRequestHeatmapParams,
+  signal?: AbortSignal,
+): Promise<RideRequestHeatmapResponse> {
+  const { data } = await api.get<RideRequestHeatmapResponse>(
+    "/business-admin/ride-requests/heatmap/",
+    { params: cleanQueryParams(params), signal },
+  );
   return data;
 }
 
