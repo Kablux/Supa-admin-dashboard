@@ -27,7 +27,6 @@ export const PENDING_APPROVAL_STATUS = "pending_approval";
 export const PENDING_WITHDRAWAL_FILTERS: FetchPendingApprovalParams = {
   type: WITHDRAWAL_TYPE,
 };
-
 /* ------------------- pending-approval row normalisation ------------------- */
 
 const asObject = <T extends object>(v: unknown): T | null =>
@@ -58,6 +57,25 @@ export const normalizePendingRow = (row: TransactionDetail): TransactionDetail =
     user_email: row.user_email || user?.email || "",
     user_type: row.user_type || row.user_role || user?.role || "",
   };
+};
+
+/** Metadata keys the backend may use for the admin's decline reason. */
+export const REJECTION_REASON_KEYS = ["rejection_reason", "decline_reason", "reason"];
+
+/** The admin's decline reason, read from the row's metadata (object or JSON string). */
+export const rejectionReasonOf = (tx?: TransactionDetail | null): string | undefined => {
+  let meta: unknown = tx?.metadata;
+  if (typeof meta === "string") {
+    try {
+      meta = JSON.parse(meta);
+    } catch {
+      return undefined;
+    }
+  }
+  const obj = asObject<Record<string, unknown>>(meta);
+  if (!obj) return undefined;
+  const key = REJECTION_REASON_KEYS.find((k) => typeof obj[k] === "string" && (obj[k] as string).trim());
+  return key ? (obj[key] as string).trim() : undefined;
 };
 
 export const isWithdrawal = (tx?: Pick<Transaction, "type"> | null) =>

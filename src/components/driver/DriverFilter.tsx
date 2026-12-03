@@ -20,6 +20,7 @@ import RestartAltIcon from "@mui/icons-material/RestartAlt";
 
 
 export interface DriverFilterState {
+  status?: "active" | "pending_verification" | "suspended" | "deleted" | "";
   type?: string;
   is_online?: string; 
   tier?: string;
@@ -184,8 +185,25 @@ export default function DriverFilters({ value, onChange }: DriverFiltersProps) {
                   <MenuItem value="this_month">This month</MenuItem>
                 </Select>
               </FormControl>
-              
-              
+
+              <FormControl fullWidth size="small">
+                <InputLabel>Account Status</InputLabel>
+                <Select
+                  value={tempFilters.status ?? ""}
+                  label="Account Status"
+                  onChange={handleChange("status")}
+                  MenuProps={menuProps}
+                >
+                  <MenuItem value="">
+                    <em>All</em>
+                  </MenuItem>
+                  <MenuItem value="active">Active</MenuItem>
+                  <MenuItem value="pending_verification">Pending Verification</MenuItem>
+                  <MenuItem value="suspended">Suspended</MenuItem>
+                  <MenuItem value="deleted">Deleted</MenuItem>
+                </Select>
+              </FormControl>
+
               <FormControl fullWidth size="small">
                 <InputLabel>Ride Type</InputLabel>
                 <Select
