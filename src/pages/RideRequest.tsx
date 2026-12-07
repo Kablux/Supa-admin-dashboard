@@ -1,5 +1,4 @@
 import React, { useEffect, useState, useMemo } from "react";
-import { useSearchParams } from "react-router-dom";
 import { Box, Button, ButtonBase, Chip, Typography } from "@mui/material";
 import TableRowsRoundedIcon from "@mui/icons-material/TableRowsRounded";
 import MapRoundedIcon from "@mui/icons-material/MapRounded";
@@ -20,7 +19,7 @@ import RideRequestFilters, {
   RideRequestFilterState,
   initialFilterState,
 } from "../components/ride-request/RideRequestFilter";
-import { setCurrentPage } from "../redux/slices/RideRequests";
+import { QuerySpec, tabForValue, tabMappingValues, useUrlQueryState, validators } from "../utils/useUrlQueryState";
 import RequestDetailModal from "../components/ride-request/RequestDetailModal";
 import ExportRideRequestsModal from "../components/ride-request/ExportRideRequestModal";
 import RideRequestHeatmap from "../components/ride-request/heatmap/RideRequestHeatmap";
@@ -37,32 +36,62 @@ const PERIOD_LABELS: Record<string, string> = {
 
 const toBool = (val: string) => (val === "true" ? true : val === "false" ? false : undefined);
 
+/** Drawer filters, named exactly as the API's query params. */
+const FILTER_KEYS = Object.keys(initialFilterState) as (keyof RideRequestFilterState)[];
+
+type RideRequestQueryKey = "view" | "status" | "search" | "page" | "page_size" | keyof RideRequestFilterState;
+
+const YES_NO = ["true", "false"];
+
+/**
+ * Everything that defines the current view lives in the URL
+ */
+const RIDE_REQUEST_QUERY_SPEC: QuerySpec<RideRequestQueryKey> = {
+  view: { default: "table", values: ["table", "map"] },
+  // The status tabs, under the API's field name: ?status=expired
+  status: { values: tabMappingValues(RIDE_REQUEST_TAB) },
+  search: { validate: validators.text(100) },
+  page: { default: "1", validate: validators.positiveInt },
+  page_size: { default: "10", values: ["5", "10", "25"] },
+  type: { values: ["standard", "premium"] },
+  payment_method: { values: ["cash", "card", "wallet"] },
+  dispatch_status: { values: ["accepted", "sent", "rejected", "timeout", "expired"] },
+  is_scheduled: { values: YES_NO },
+  is_expired: { values: YES_NO },
+  rider: { validate: validators.text(100) },
+  driver: { validate: validators.text(100) },
+  period: { values: ["today", "yesterday", "this_week", "this_month"] },
+  created_at_after: { validate: validators.isoDate },
+  created_at_before: { validate: validators.isoDate },
+};
+
 export default function RideRequestPage() {
   const dispatch = useAppDispatch();
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [pageSize, setPageSize] = useState(10);
-  const [activeTab, setActiveTab] = useState<UITabType>("all");
+  const [query, setQuery] = useUrlQueryState(RIDE_REQUEST_QUERY_SPEC);
+  const view = query.view as ViewMode;
+  const activeTab = tabForValue(RIDE_REQUEST_TAB, query.status) as UITabType;
+  const searchQuery = query.search;
+  const currentPage = Number(query.page);
+  const pageSize = Number(query.page_size);
+
+  const filterKey = FILTER_KEYS.map((key) => query[key]).join("|");
+  const filters = useMemo<RideRequestFilterState>(
+    () => ({
+      ...initialFilterState,
+      ...Object.fromEntries(FILTER_KEYS.map((key) => [key, query[key]])),
+    }) as RideRequestFilterState,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filterKey],
+  );
+
+  // Switching Table / Map replaces the history entry, as before.
+  const setView = (next: ViewMode) => setQuery({ view: next }, { replace: true });
+
   const [selectedRideRequestId, setSelectedRideRequestId] = useState<
     string | null
   >(null);
-const [exportOpen, setExportOpen] = useState(false);
-  const [filters, setFilters] =
-    useState<RideRequestFilterState>(initialFilterState);
-
-  // Table / Map view lives in the URL (?view=map) so it survives reloads and can be shared.
-  const [searchParams, setSearchParams] = useSearchParams();
-  const view: ViewMode = searchParams.get("view") === "map" ? "map" : "table";
-  const setView = (next: ViewMode) =>
-    setSearchParams(
-      (prev) => {
-        const params = new URLSearchParams(prev);
-        if (next === "map") params.set("view", "map");
-        else params.delete("view");
-        return params;
-      },
-      { replace: true },
-    );
+  const [exportOpen, setExportOpen] = useState(false);
 
   const requestsummary = useAppSelector(
     (state) => state.dashboard.requestsummary,
@@ -70,15 +99,21 @@ const [exportOpen, setExportOpen] = useState(false);
   const {
     items: rideRequestList,
     totalCount,
-    currentPage,
     isLoading,
   } = useAppSelector((state) => state.rideRequest);
+
+
+  // Table view only: the map doesn't load the list, so its count would be stale.
+  useEffect(() => {
+    if (view !== "table" || isLoading || totalCount === 0) return;
+    const lastPage = Math.max(1, Math.ceil(totalCount / pageSize));
+    if (currentPage > lastPage) setQuery({ page: lastPage }, { replace: true });
+  }, [view, isLoading, totalCount, pageSize, currentPage, setQuery]);
 
   useEffect(() => {
     dispatch(getDashboardStats());
   }, [dispatch]);
 
-  // Handle the API fetching
   useEffect(() => {
     // The map view loads its own data; skip the list request while it's showing.
     if (view !== "table") return;
@@ -140,33 +175,30 @@ const [exportOpen, setExportOpen] = useState(false);
     return `${status} · ${when}`;
   }, [activeTab, filters]);
 
+
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setSearchQuery(e.target.value);
-    dispatch(setCurrentPage(1));
+    setQuery({ search: e.target.value, page: null });
   };
 
   const handleTabChange = (tab: UITabType) => {
-    setActiveTab(tab);
-    dispatch(setCurrentPage(1));
+    setQuery({ status: RIDE_REQUEST_TAB[tab], page: null });
   };
 
   const handleChangePage = (_: unknown, newPage: number) => {
-    dispatch(setCurrentPage(newPage + 1));
+    setQuery({ page: newPage + 1 }, { replace: true });
   };
 
   const handlePageSizeChange = (newPageSize: number) => {
-    setPageSize(newPageSize);
-    dispatch(setCurrentPage(1));
+    setQuery({ page_size: newPageSize, page: null }, { replace: true });
   };
 
   const handleFiltersChange = (newFilters: RideRequestFilterState) => {
-    setFilters(newFilters);
-    dispatch(setCurrentPage(1));
+    const patch = Object.fromEntries(FILTER_KEYS.map((key) => [key, newFilters[key] || null]));
+    setQuery({ ...patch, page: null });
   };
 
   const handleRemoveSingleFilter = (key: keyof RideRequestFilterState) => {
-    setFilters((prev) => ({ ...prev, [key]: "" }));
-    dispatch(setCurrentPage(1));
+    setQuery({ [key]: null, page: null });
   };
 
   // Compute active filters for rendering chips
@@ -432,7 +464,7 @@ const [exportOpen, setExportOpen] = useState(false);
         isOpen={!!selectedRideRequestId}
         onClose={() => setSelectedRideRequestId(null)}
       />
-      
+
         <ExportRideRequestsModal
         isOpen={exportOpen}
         onClose={() => setExportOpen(false)}

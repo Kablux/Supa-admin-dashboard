@@ -13,8 +13,6 @@ import {
 import SearchFilterRow from "../components/SearchFilterRow";
 import {
   setAnalyticsRange,
-  setCurrentPage,
-  setPageSize,
   setTransactionsView,
   setWithdrawalStatus,
   TransactionsView,
@@ -22,9 +20,10 @@ import {
 import TransactionsTable from "../components/transactions/TransactionTable";
 import TransactionSummaryCards from "../components/transactions/SummaryCard";
 import TransactionAnalyticsSection from "../components/transactions/AnalyticsSection";
-import TransactionsFilterModal from "../components/transactions/FilterModal";
+import TransactionsFilterModal, { TRANSACTION_FILTER_OPTIONS } from "../components/transactions/FilterModal";
 import TransactionDetailModal from "../components/transactions/TransactionDetailModal";
 import { ApprovalQueueStatus, Transaction, TransactionFilterState } from "../types/common.types";
+import { QuerySpec, useUrlQueryState, validators } from "../utils/useUrlQueryState";
 
 const WITHDRAWAL_STATUS_OPTIONS: { value: ApprovalQueueStatus; label: string; title: string; emptyTitle: string; emptyMessage: string }[] = [
   {
@@ -43,44 +42,97 @@ const WITHDRAWAL_STATUS_OPTIONS: { value: ApprovalQueueStatus; label: string; ti
   },
 ];
 
+const FILTER_KEYS = [
+  "status",
+  "direction",
+  "type",
+  "user_role",
+  "channel",
+  "created_at_after",
+  "created_at_before",
+] as const satisfies readonly (keyof TransactionFilterState)[];
+
+type TransactionQueryKey = "view" | "search" | "page" | "page_size" | (typeof FILTER_KEYS)[number];
+
+const VIEWS: readonly TransactionsView[] = ["all", "withdrawals"];
+
+const optionValues = (options: readonly { value: string }[]) => options.map((o) => o.value).filter(Boolean);
+
+/** Everything that defines the current list lives in the URl */
+const TRANSACTION_QUERY_SPEC: QuerySpec<TransactionQueryKey> = {
+  view: { default: "all", values: VIEWS },
+  search: { validate: validators.text(100) },
+  page: { default: "1", validate: validators.positiveInt },
+  page_size: { default: "10", values: ["5", "10", "25"] },
+  status: { values: optionValues(TRANSACTION_FILTER_OPTIONS.status) },
+  direction: { values: optionValues(TRANSACTION_FILTER_OPTIONS.direction) },
+  type: { values: optionValues(TRANSACTION_FILTER_OPTIONS.type) },
+  user_role: { values: optionValues(TRANSACTION_FILTER_OPTIONS.user_role) },
+  channel: { values: optionValues(TRANSACTION_FILTER_OPTIONS.channel) },
+  created_at_after: { validate: validators.isoDate },
+  created_at_before: { validate: validators.isoDate },
+};
+
+
+const CLEARED_FILTERS = Object.fromEntries(FILTER_KEYS.map((key) => [key, null]));
+
 export default function TransactionsPage() {
   const dispatch = useAppDispatch();
-  const [search, setSearch] = useState("");
-  const [filters, setFilters] = useState<TransactionFilterState>({});
+  const [query, setQuery] = useUrlQueryState(TRANSACTION_QUERY_SPEC);
+  const view = query.view as TransactionsView;
+  const search = query.search;
+  const currentPage = Number(query.page);
+  const pageSize = Number(query.page_size);
+
   const [filterModalOpen, setFilterModalOpen] = useState(false);
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [statusMenuAnchor, setStatusMenuAnchor] = useState<HTMLElement | null>(null);
 
+  const isWithdrawalQueue = view === "withdrawals";
+  // The queue only has two states; anything else in ?status falls back to pending.
+  const withdrawalOption =
+    WITHDRAWAL_STATUS_OPTIONS.find((o) => o.value === query.status) ?? WITHDRAWAL_STATUS_OPTIONS[0];
+  const withdrawalStatus = withdrawalOption.value;
+
+  const filterKey = FILTER_KEYS.map((key) => query[key]).join("|");
+  const filters = useMemo<TransactionFilterState>(
+    () => Object.fromEntries(FILTER_KEYS.filter((key) => query[key]).map((key) => [key, query[key]])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filterKey],
+  );
+
   const {
     items: transactions,
     totalCount,
-    currentPage,
-    pageSize,
     totalIncome,
     totalExpense,
     analytics,
     analyticsRange,
     isLoading,
     isAnalyticsLoading,
-    view,
-    withdrawalStatus,
     pendingWithdrawalCount,
   } = useAppSelector((state) => state.transactions);
 
-  const isWithdrawalQueue = view === "withdrawals";
-  const withdrawalOption =
-    WITHDRAWAL_STATUS_OPTIONS.find((o) => o.value === withdrawalStatus) ?? WITHDRAWAL_STATUS_OPTIONS[0];
-
-  // Memoize filters object to prevent unwanted re-fetches
-  const filterKey = useMemo(() => JSON.stringify(filters), [filters]);
+  // The slice needs the current view/queue to update rows after approve/decline; keep it in step with the URL.
+  // Declared before the fetch effect so the slice is updated first.
+  useEffect(() => {
+    dispatch(setTransactionsView(view));
+    dispatch(setWithdrawalStatus(withdrawalStatus));
+  }, [dispatch, view, withdrawalStatus]);
 
   useEffect(() => {
-    const base = { page: currentPage, page_size: pageSize, search: search || undefined };
+    const base = { page: currentPage, page_size: pageSize, search: search.trim() || undefined };
     // The withdrawal queue has its own endpoint and ignores the advanced filters.
     if (isWithdrawalQueue) dispatch(fetchPendingApprovals({ ...base, status: withdrawalStatus }));
     else dispatch(fetchTransactions({ ...base, ...filters }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dispatch, currentPage, pageSize, search, filterKey, isWithdrawalQueue, withdrawalStatus]);
+  }, [dispatch, currentPage, pageSize, search, filters, isWithdrawalQueue, withdrawalStatus]);
+
+  // A shared link can point past the last page once the data has changed
+  useEffect(() => {
+    if (isLoading || totalCount === 0) return;
+    const lastPage = Math.max(1, Math.ceil(totalCount / pageSize));
+    if (currentPage > lastPage) setQuery({ page: lastPage }, { replace: true });
+  }, [isLoading, totalCount, pageSize, currentPage, setQuery]);
 
   // Keep the "Withdrawal requests" badge fresh on load and whenever the list reloads.
   useEffect(() => {
@@ -91,28 +143,33 @@ export default function TransactionsPage() {
     dispatch(fetchTransactionAnalytic(analyticsRange));
   }, [dispatch, analyticsRange]);
 
+
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setSearch(e.target.value);
-    dispatch(setCurrentPage(1));
+    setQuery({ search: e.target.value, page: null });
   };
 
-  const handleApplyFilters = (newFilters: TransactionFilterState) => {
-    setFilters(newFilters);
-    dispatch(setCurrentPage(1));
+  const handleApplyFilters = (next: TransactionFilterState) => {
+    const patch = Object.fromEntries(FILTER_KEYS.map((key) => [key, next[key] ?? null]));
+    setQuery({ ...patch, page: null });
   };
 
   const handleViewChange = (_: React.SyntheticEvent, next: TransactionsView) => {
-    dispatch(setTransactionsView(next));
+    // Each view has its own filters, so a switch starts clean; the queue opens on pending.
+    setQuery({
+      ...CLEARED_FILTERS,
+      view: next,
+      status: next === "withdrawals" ? "pending_approval" : null,
+      page: null,
+    });
   };
 
   const handleWithdrawalStatusSelect = (next: ApprovalQueueStatus) => {
     setStatusMenuAnchor(null);
-    if (next !== withdrawalStatus) dispatch(setWithdrawalStatus(next));
+    setQuery({ status: next, page: null });
   };
 
   const handleResetFilters = () => {
-    setFilters({});
-    dispatch(setCurrentPage(1));
+    setQuery({ ...CLEARED_FILTERS, page: null });
   };
 
   const calculatedBalance = Number(totalIncome || 0) - Number(totalExpense || 0);
@@ -302,8 +359,9 @@ export default function TransactionsPage() {
         totalCount={totalCount}
         currentPage={currentPage}
         pageSize={pageSize}
-        onPageChange={(_, newPage) => dispatch(setCurrentPage(newPage + 1))}
-        onPageSizeChange={(size) => dispatch(setPageSize(size))}
+        // Paging replaces the history entry, so Back doesn't step through every page.
+        onPageChange={(_, newPage) => setQuery({ page: newPage + 1 }, { replace: true })}
+        onPageSizeChange={(size) => setQuery({ page_size: size, page: null }, { replace: true })}
         onRowClick={setSelectedTx}
         title={isWithdrawalQueue ? withdrawalOption.title : "Transactions"}
         emptyTitle={isWithdrawalQueue ? withdrawalOption.emptyTitle : undefined}

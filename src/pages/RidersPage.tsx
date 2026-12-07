@@ -7,7 +7,13 @@ import FileDownloadRoundedIcon from "@mui/icons-material/FileDownloadRounded";
 import BlockIcon from "@mui/icons-material/Block";
 import { fetchRiders, getDashboardStats } from "../api/xhrHelper";
 import { useAppDispatch, useAppSelector } from "../redux/hooks";
-import { setCurrentPage } from "../redux/slices/Riders";
+import { QuerySpec, tabForValue, tabMappingValues, useUrlQueryState, validators } from "../utils/useUrlQueryState";
+import {
+  ACTIVITY_SEGMENT_OPTIONS,
+  ORDERING_OPTIONS,
+  PERIOD_OPTIONS,
+  STATUS_OPTIONS,
+} from "../components/rider/RiderFilterModal/constants";
 import OverviewCards, { OverviewItem } from "../components/OverviewCard";
 import RidersTable from "../components/rider/RidersTable";
 import { TAB_MAPPING } from "../types/common.types";
@@ -19,13 +25,57 @@ import { RiderFilterState, RiderQueryParams, RiderStatus } from "../types/auth";
 
 type UITabType = keyof typeof TAB_MAPPING;
 
+const FILTER_KEYS = [
+  "status",
+  "activity_segment",
+  "has_fcm",
+  "tier",
+  "ordering",
+  "period",
+  "created_at_after",
+  "created_at_before",
+] as const satisfies readonly (keyof RiderFilterState)[];
+
+type RiderQueryKey = "search" | "page" | "page_size" | (typeof FILTER_KEYS)[number];
+
+/** Non-empty option values from a drawer option list, so the URL accepts exactly what the drawer offers. */
+const optionValues = (options: { value: string }[]) => options.map((o) => o.value).filter(Boolean);
+
+/*** Everything that defines the current view lives in the URL*/
+const RIDER_QUERY_SPEC: QuerySpec<RiderQueryKey> = {
+  search: { validate: validators.text(100) },
+  page: { default: "1", validate: validators.positiveInt },
+  page_size: { default: "10", values: ["5", "10", "25"] },
+  // One param for both the status tabs and the drawer's Account Status: ?status=active
+  status: { values: Array.from(new Set([...optionValues(STATUS_OPTIONS), ...tabMappingValues(TAB_MAPPING)])) },
+  activity_segment: { values: optionValues(ACTIVITY_SEGMENT_OPTIONS) },
+  has_fcm: { values: ["true", "false"] },
+  tier: { validate: validators.text(50) },
+  ordering: { values: optionValues(ORDERING_OPTIONS) },
+  period: { values: optionValues(PERIOD_OPTIONS) },
+  created_at_after: { validate: validators.isoDate },
+  created_at_before: { validate: validators.isoDate },
+};
+
 export default function RidersPage() {
   const dispatch = useAppDispatch();
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<UITabType>("all");
-  const [pageSize, setPageSize] = useState(10);
-  const [filters, setFilters] = useState<RiderFilterState>({});
+  const [query, setQuery] = useUrlQueryState(RIDER_QUERY_SPEC);
+  // The tab is derived from ?status, so the tabs and the drawer always agree.
+  const activeTab = tabForValue(TAB_MAPPING, query.status) as UITabType;
+  const searchQuery = query.search;
+  const currentPage = Number(query.page);
+  const pageSize = Number(query.page_size);
+
+
+  const filterKey = FILTER_KEYS.map((key) => query[key]).join("|");
+  const filters = useMemo<RiderFilterState>(
+    () =>
+      Object.fromEntries(FILTER_KEYS.filter((key) => query[key]).map((key) => [key, query[key]])) as RiderFilterState,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filterKey],
+  );
+
   const [selectedRiderId, setSelectedRiderId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
 
@@ -33,14 +83,18 @@ export default function RidersPage() {
   const {
     items: ridersList,
     totalCount,
-    currentPage,
     isLoading,
   } = useAppSelector((state) => state.riders);
 
+  // A shared link can point past the last page once the data has changed: snap back to the last page.
+  useEffect(() => {
+    if (isLoading || totalCount === 0) return;
+    const lastPage = Math.max(1, Math.ceil(totalCount / pageSize));
+    if (currentPage > lastPage) setQuery({ page: lastPage }, { replace: true });
+  }, [isLoading, totalCount, pageSize, currentPage, setQuery]);
+
   const riderQueryParams = useMemo<RiderQueryParams>(() => {
-    const resolvedStatus = (filters.status || TAB_MAPPING[activeTab] || undefined) as
-      | RiderStatus
-      | undefined;
+    const resolvedStatus = (filters.status || undefined) as RiderStatus | undefined;
 
     const resolvedHasFcm =
       filters.has_fcm === "true"
@@ -62,7 +116,7 @@ export default function RidersPage() {
       created_at_after: filters.created_at_after || undefined,
       created_at_before: filters.created_at_before || undefined,
     };
-  }, [currentPage, pageSize, searchQuery, activeTab, filters]);
+  }, [currentPage, pageSize, searchQuery, filters]);
 
   useEffect(() => {
     dispatch(getDashboardStats());
@@ -72,29 +126,29 @@ export default function RidersPage() {
     dispatch(fetchRiders(riderQueryParams));
   }, [dispatch, riderQueryParams]);
 
+  // Search, tab and filter changes add a history entry (Back undoes them) and go back to page 1.
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setSearchQuery(e.target.value);
-    dispatch(setCurrentPage(1));
+    setQuery({ search: e.target.value, page: null });
   };
 
   const handleTabChange = (tab: UITabType) => {
-    setActiveTab(tab);
-    setFilters((prev) => ({ ...prev, status: "" }));
-    dispatch(setCurrentPage(1));
+    // A tab is just a shortcut for the status filter ("all" clears it).
+    setQuery({ status: TAB_MAPPING[tab], page: null });
   };
 
   const handleFiltersChange = (next: RiderFilterState) => {
-    setFilters(next);
-    dispatch(setCurrentPage(1));
+    //  ones cleared in the drawer are removed from the URL.
+    const patch = Object.fromEntries(FILTER_KEYS.map((key) => [key, next[key] ?? null]));
+    setQuery({ ...patch, page: null });
   };
 
+  // Paging replaces the history entry, so Back doesn't step through every page.
   const handleChangePage = (_: unknown, newPage: number) => {
-    dispatch(setCurrentPage(newPage + 1));
+    setQuery({ page: newPage + 1 }, { replace: true });
   };
 
   const handlePageSizeChange = (newPageSize: number) => {
-    setPageSize(newPageSize);
-    dispatch(setCurrentPage(1));
+    setQuery({ page_size: newPageSize, page: null }, { replace: true });
   };
 
   const riderStats: OverviewItem[] = [
@@ -132,10 +186,8 @@ export default function RidersPage() {
         placeholder="Search for a rider by name or email"
       />
 
-      {/* Overview Cards Block */}
       <OverviewCards items={riderStats} loading={isLoading} />
 
-      {/* Status tabs (left) + Filters trigger (right) */}
       <Box
         sx={{
           display: "flex",

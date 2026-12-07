@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Box, Typography } from "@mui/material";
 import toast from "react-hot-toast";
@@ -15,7 +15,8 @@ import {
 import { AppDispatch, RootState } from "../redux/store";
 import { CourierRider } from "../types/common.types";
 import RidersTable from "../components/courier/RiderTable";
-import CourierFilters from "../components/courier/CourierFilter";
+import CourierFilters, { COURIER_FILTER_OPTIONS } from "../components/courier/CourierFilter";
+import { QuerySpec, useUrlQueryState, validators } from "../utils/useUrlQueryState";
 import ReferralsTable from "../components/courier/ReferralsTable";
 import UsersTable from "../components/courier/UsersTable";
 import SearchFilterRow from "../components/SearchFilterRow";
@@ -35,18 +36,35 @@ const courierTabs = [
 const riderFullName = (rider?: CourierRider | null) =>
   rider ? `${rider.first_name} ${rider.last_name}` : undefined;
 
+const optionValues = (options: { value: string }[]) => options.map((o) => o.value);
+
+/**
+ * Everything that defines the current list lives in the URL
+ */
+const COURIER_QUERY_SPEC: QuerySpec<
+  "view" | "search" | "account_status" | "kyc_status" | "vehicle_type" | "page" | "page_size"
+> = {
+  view: { default: "riders", values: courierTabs.map((t) => t.value) },
+  search: { validate: validators.text(100) },
+  account_status: { values: optionValues(COURIER_FILTER_OPTIONS.account_status) },
+  kyc_status: { values: optionValues(COURIER_FILTER_OPTIONS.kyc_status) },
+  vehicle_type: { values: optionValues(COURIER_FILTER_OPTIONS.vehicle_type) },
+  page: { default: "1", validate: validators.positiveInt },
+  page_size: { default: "10", values: ["10", "25", "50", "100"] },
+};
+
 export default function CourierManagementPage() {
   const dispatch = useDispatch<AppDispatch>();
 
-  const [activeTab, setActiveTab] = useState<CourierTab>("riders");
-
-  const [search, setSearch] = useState("");
-  const [accountStatus, setAccountStatus] = useState("");
-  const [kycStatus, setKycStatus] = useState("");
-  const [vehicleType, setVehicleType] = useState("");
-
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(10);
+  const [query, setQuery] = useUrlQueryState(COURIER_QUERY_SPEC);
+  const activeTab = query.view as CourierTab;
+  const search = query.search;
+  const accountStatus = query.account_status;
+  const kycStatus = query.kyc_status;
+  const vehicleType = query.vehicle_type;
+  const currentPage = Number(query.page);
+  const pageSize = Number(query.page_size);
+  const page = currentPage - 1;
 
   const [confirmingRiderId, setConfirmingRiderId] = useState<string | null>(null);
   const [rejectingRiderId, setRejectingRiderId] = useState<string | null>(null);
@@ -63,63 +81,51 @@ export default function CourierManagementPage() {
     unsuspendingId,
   } = useSelector((state: RootState) => state.courier);
 
-  const refetchRiders = () => {
+  const baseParams = useMemo(
+    () => ({
+      page: currentPage,
+      page_size: pageSize,
+      search: search.trim() || undefined,
+      account_status: accountStatus || undefined,
+    }),
+    [currentPage, pageSize, search, accountStatus],
+  );
+
+  const refetchRiders = useCallback(() => {
     dispatch(
       fetchCourierRiders({
-        page: page + 1,
-        page_size: pageSize,
-        search: search || undefined,
-        account_status: accountStatus || undefined,
+        ...baseParams,
         kyc_status: kycStatus || undefined,
         vehicle_type: vehicleType || undefined,
       })
     );
-  };
+  }, [dispatch, baseParams, kycStatus, vehicleType]);
 
   useEffect(() => {
-    const params = {
-      page: page + 1,
-      page_size: pageSize,
-      search: search || undefined,
-      account_status: accountStatus || undefined,
-    };
+    if (activeTab === "riders") refetchRiders();
+    if (activeTab === "users") dispatch(fetchCourierUsers(baseParams));
+    if (activeTab === "referrals") dispatch(fetchCourierReferrals(baseParams));
+  }, [dispatch, activeTab, baseParams, refetchRiders]);
 
-    if (activeTab === "riders") {
-      dispatch(
-        fetchCourierRiders({
-          ...params,
-          kyc_status: kycStatus || undefined,
-          vehicle_type: vehicleType || undefined,
-        })
-      );
-    }
 
-    if (activeTab === "users") {
-      dispatch(fetchCourierUsers(params));
-    }
+  const activeList = { riders, users, referrals }[activeTab];
+  useEffect(() => {
+    if (activeList.loading || activeList.count === 0) return;
+    const lastPage = Math.max(1, Math.ceil(activeList.count / pageSize));
+    if (currentPage > lastPage) setQuery({ page: lastPage }, { replace: true });
+  }, [activeList.loading, activeList.count, pageSize, currentPage, setQuery]);
 
-    if (activeTab === "referrals") {
-      dispatch(fetchCourierReferrals(params));
-    }
-  }, [
-    dispatch,
-    activeTab,
-    page,
-    pageSize,
-    search,
-    accountStatus,
-    kycStatus,
-    vehicleType,
-  ]);
 
   const handleTabChange = (newValue: CourierTab) => {
-    setActiveTab(newValue);
-    setPage(0);
+    setQuery({ view: newValue, kyc_status: null, vehicle_type: null, page: null });
+  };
+
+  const handlePageChange = (tablePage: number) => {
+    setQuery({ page: tablePage + 1 }, { replace: true });
   };
 
   const handlePageSizeChange = (size: number) => {
-    setPageSize(size);
-    setPage(0);
+    setQuery({ page_size: size, page: null }, { replace: true });
   };
 
   const toastError = (error: any, fallback: string) =>
@@ -179,8 +185,6 @@ export default function CourierManagementPage() {
       ).unwrap();
       toast.success("Rider unsuspended successfully!");
 
-      // selectedRider is local state, so the slice update doesn't reach it —
-      // patch it here so the details modal stays open with the new status.
       const newStatus = res?.status?.toUpperCase() || "ACTIVE";
       setSelectedRider((prev) =>
         prev && prev.id === unsuspendingRiderId
@@ -195,7 +199,6 @@ export default function CourierManagementPage() {
     }
   };
 
-  // Look up in the list first, fall back to the open details rider
   const findRider = (id: string | null) =>
     id
       ? riders.data.find((r) => r.id === id) ??
@@ -215,11 +218,8 @@ export default function CourierManagementPage() {
       <Box className="md:max-w-3xl w-full">
         <SearchFilterRow
           value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(0);
-          }}
-          placeholder="Search name, email, phone, referral code..."
+          onChange={(e) => setQuery({ search: e.target.value, page: null })}
+          placeholder="Search by email or phone..."
         />
       </Box>
 
@@ -285,18 +285,9 @@ export default function CourierManagementPage() {
           accountStatus={accountStatus}
           kycStatus={kycStatus}
           vehicleType={vehicleType}
-          onAccountStatusChange={(val) => {
-            setAccountStatus(val);
-            setPage(0);
-          }}
-          onKycStatusChange={(val) => {
-            setKycStatus(val);
-            setPage(0);
-          }}
-          onVehicleTypeChange={(val) => {
-            setVehicleType(val);
-            setPage(0);
-          }}
+          onAccountStatusChange={(val) => setQuery({ account_status: val, page: null })}
+          onKycStatusChange={(val) => setQuery({ kyc_status: val, page: null })}
+          onVehicleTypeChange={(val) => setQuery({ vehicle_type: val, page: null })}
         />
       </Box>
 
@@ -306,7 +297,7 @@ export default function CourierManagementPage() {
           riders={riders}
           page={page}
           pageSize={pageSize}
-          onPageChange={setPage}
+          onPageChange={handlePageChange}
           onPageSizeChange={handlePageSizeChange}
           onRowClick={(rider) => setSelectedRider(rider)}
         />
@@ -318,7 +309,7 @@ export default function CourierManagementPage() {
           users={users}
           page={page}
           pageSize={pageSize}
-          onPageChange={setPage}
+          onPageChange={handlePageChange}
           onPageSizeChange={handlePageSizeChange}
         />
       )}
@@ -329,7 +320,7 @@ export default function CourierManagementPage() {
           referrals={referrals}
           page={page}
           pageSize={pageSize}
-          onPageChange={setPage}
+          onPageChange={handlePageChange}
           onPageSizeChange={handlePageSizeChange}
         />
       )}

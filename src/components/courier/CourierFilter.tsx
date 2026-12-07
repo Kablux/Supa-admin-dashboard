@@ -18,6 +18,38 @@ interface CourierFiltersProps {
   onVehicleTypeChange: (value: string) => void;
 }
 
+type FilterOption = { value: string; label: string };
+
+/** Filter options per API param. Also used to validate the matching URL params*/
+export const COURIER_FILTER_OPTIONS = {
+  account_status: [
+    { value: "ACTIVE", label: "Active" },
+    { value: "PENDING_APPROVAL", label: "Pending Approval" },
+    { value: "PENDING_EMAIL_VERIFICATION", label: "Pending Email Verification" },
+    { value: "SUSPENDED", label: "Suspended" },
+  ],
+  kyc_status: [
+    { value: "UNDER_REVIEW", label: "Under Review" },
+    { value: "NEEDS_RESUBMISSION", label: "Needs Resubmission" },
+    { value: "NOT_SUBMITTED", label: "Not Submitted" },
+    { value: "VERIFIED", label: "Verified" },
+  ],
+  vehicle_type: [
+    { value: "BICYCLE", label: "Bicycle" },
+    { value: "MOTORCYCLE", label: "Motorcycle" },
+    { value: "CAR", label: "Car" },
+    { value: "VAN", label: "Van" },
+  ],
+} satisfies Record<string, FilterOption[]>;
+
+
+const renderOptions = (options: FilterOption[]) =>
+  options.map((o) => (
+    <MenuItem key={o.value} value={o.value} sx={{ fontSize: 14 }}>
+      {o.label}
+    </MenuItem>
+  ));
+
 const selectSx = {
   fontSize: 14,
   borderRadius: "8px",
@@ -68,18 +100,7 @@ const CourierFilters: React.FC<CourierFiltersProps> = ({
             <MenuItem value="" sx={{ fontSize: 14 }}>
               All Statuses
             </MenuItem>
-            <MenuItem value="ACTIVE" sx={{ fontSize: 14 }}>
-              Active
-            </MenuItem>
-            <MenuItem value="PENDING_APPROVAL" sx={{ fontSize: 14 }}>
-              Pending Approval
-            </MenuItem>
-            <MenuItem value="PENDING_EMAIL_VERIFICATION" sx={{ fontSize: 14 }}>
-              Pending Email Verification
-            </MenuItem>
-            <MenuItem value="SUSPENDED" sx={{ fontSize: 14 }}>
-              Suspended
-            </MenuItem>
+            {renderOptions(COURIER_FILTER_OPTIONS.account_status)}
           </Select>
         </FormControl>
 
@@ -96,18 +117,7 @@ const CourierFilters: React.FC<CourierFiltersProps> = ({
                 <MenuItem value="" sx={{ fontSize: 14 }}>
                   All KYC Statuses
                 </MenuItem>
-                <MenuItem value="UNDER_REVIEW" sx={{ fontSize: 14 }}>
-                  Under Review
-                </MenuItem>
-                <MenuItem value="NEEDS_RESUBMISSION" sx={{ fontSize: 14 }}>
-                  Needs Resubmission
-                </MenuItem>
-                <MenuItem value="NOT_SUBMITTED" sx={{ fontSize: 14 }}>
-                  Not Submitted
-                </MenuItem>
-                <MenuItem value="VERIFIED" sx={{ fontSize: 14 }}>
-                  Verified
-                </MenuItem>
+                {renderOptions(COURIER_FILTER_OPTIONS.kyc_status)}
               </Select>
             </FormControl>
 
@@ -122,18 +132,7 @@ const CourierFilters: React.FC<CourierFiltersProps> = ({
                 <MenuItem value="" sx={{ fontSize: 14 }}>
                   All Vehicles
                 </MenuItem>
-                <MenuItem value="BICYCLE" sx={{ fontSize: 14 }}>
-                  Bicycle
-                </MenuItem>
-                <MenuItem value="MOTORCYCLE" sx={{ fontSize: 14 }}>
-                  Motorcycle
-                </MenuItem>
-                <MenuItem value="CAR" sx={{ fontSize: 14 }}>
-                  Car
-                </MenuItem>
-                <MenuItem value="VAN" sx={{ fontSize: 14 }}>
-                  Van
-                </MenuItem>
+                {renderOptions(COURIER_FILTER_OPTIONS.vehicle_type)}
               </Select>
             </FormControl>
           </>

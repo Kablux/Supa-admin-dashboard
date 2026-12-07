@@ -10,7 +10,7 @@ import { FaListCheck } from "react-icons/fa6";
 import { getDashboardStats, fetchDrivers } from "../api/xhrHelper";
 import { approveDriverKyc, rejectDriverKyc, suspendDriver, unsuspendDriver } from "../api/xhr";
 import { useAppDispatch, useAppSelector } from "../redux/hooks";
-import { setCurrentPage } from "../redux/slices/Drivers";
+import { QuerySpec, tabForValue, tabMappingValues, useUrlQueryState, validators } from "../utils/useUrlQueryState";
 import OverviewCards, { OverviewItem } from "../components/OverviewCard";
 import SearchFilterRow from "../components/SearchFilterRow";
 import DriversTable from "../components/driver/DriversTable";
@@ -23,13 +23,59 @@ import toast from "react-hot-toast";
 
 type UITabType = keyof typeof DRIVER_TAB_MAPPING;
 
+/** Drawer filters, named exactly as the API's query params. */
+const FILTER_KEYS = [
+  "status",
+  "type",
+  "is_online",
+  "tier",
+  "period",
+  "created_at_after",
+  "created_at_before",
+  "kyc_approval_date_after",
+  "kyc_approval_date_before",
+] as const satisfies readonly (keyof DriverFilterState)[];
+
+type DriverQueryKey = "kyc_status" | "search" | "page" | "page_size" | (typeof FILTER_KEYS)[number];
+
+/**
+ * Everything that defines the current view lives in the URL
+ */
+const DRIVER_QUERY_SPEC: QuerySpec<DriverQueryKey> = {
+  // The status tabs, under the API's field name: ?kyc_status=IN_REVIEW
+  kyc_status: { values: tabMappingValues(DRIVER_TAB_MAPPING) },
+  search: { validate: validators.text(100) },
+  page: { default: "1", validate: validators.positiveInt },
+  page_size: { default: "10", values: ["5", "10", "25"] },
+  status: { values: ["active", "pending_verification", "suspended", "deleted"] },
+  type: { values: ["standard", "premium"] },
+  is_online: { values: ["true", "false"] },
+  tier: { validate: validators.text(50) },
+  period: { values: ["today", "yesterday", "this_week", "this_month"] },
+  created_at_after: { validate: validators.isoDate },
+  created_at_before: { validate: validators.isoDate },
+  kyc_approval_date_after: { validate: validators.isoDate },
+  kyc_approval_date_before: { validate: validators.isoDate },
+};
+
 export default function DriversPage() {
   const dispatch = useAppDispatch();
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<UITabType>("all");
-  const [pageSize, setPageSize] = useState(10);
-  const [filters, setFilters] = useState<DriverFilterState>({});
+  const [query, setQuery] = useUrlQueryState(DRIVER_QUERY_SPEC);
+  const activeTab = tabForValue(DRIVER_TAB_MAPPING, query.kyc_status) as UITabType;
+  const searchQuery = query.search;
+  const currentPage = Number(query.page);
+  const pageSize = Number(query.page_size);
+
+  // A stable key for the filter params, so the filters object only changes when a filter does.
+  const filterKey = FILTER_KEYS.map((key) => query[key]).join("|");
+  const filters = useMemo<DriverFilterState>(
+    () =>
+      Object.fromEntries(FILTER_KEYS.filter((key) => query[key]).map((key) => [key, query[key]])) as DriverFilterState,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filterKey],
+  );
+
   const [exportOpen, setExportOpen] = useState(false);
   const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
 
@@ -43,11 +89,20 @@ export default function DriversPage() {
   const {
     items: driversList,
     totalCount,
-    currentPage,
     isLoading,
   } = useAppSelector((state) => state.drivers);
 
-  const filterKey = useMemo(() => JSON.stringify(filters), [filters]);
+  // A shared link can point past the last page once the data has changed: snap back to the last page.
+  useEffect(() => {
+    if (isLoading || totalCount === 0) return;
+    const lastPage = Math.max(1, Math.ceil(totalCount / pageSize));
+    if (currentPage > lastPage) setQuery({ page: lastPage }, { replace: true });
+  }, [isLoading, totalCount, pageSize, currentPage, setQuery]);
+
+  // Clear row selection when the visible set changes, so nobody acts on rows they can no longer see.
+  useEffect(() => {
+    setSelectedDriverIds([]);
+  }, [activeTab, searchQuery, filterKey]);
 
   useEffect(() => {
     dispatch(getDashboardStats());
@@ -142,29 +197,28 @@ export default function DriversPage() {
     }
   };
 
+  // Search, tab and filter changes add a history entry (Back undoes them) and go back to page 1.
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setSearchQuery(e.target.value);
-    dispatch(setCurrentPage(1));
+    setQuery({ search: e.target.value, page: null });
   };
 
   const handleTabChange = (tab: UITabType) => {
-    setActiveTab(tab);
-    setSelectedDriverIds([]);
-    dispatch(setCurrentPage(1));
+    setQuery({ kyc_status: DRIVER_TAB_MAPPING[tab], page: null });
   };
 
   const handleFiltersChange = (next: DriverFilterState) => {
-    setFilters(next);
-    dispatch(setCurrentPage(1));
+    // Write every filter key, so ones cleared in the drawer are removed from the URL.
+    const patch = Object.fromEntries(FILTER_KEYS.map((key) => [key, next[key] ?? null]));
+    setQuery({ ...patch, page: null });
   };
 
+  // Paging replaces the history entry, so Back doesn't step through every page.
   const handleChangePage = (_: unknown, newPage: number) => {
-    dispatch(setCurrentPage(newPage + 1));
+    setQuery({ page: newPage + 1 }, { replace: true });
   };
 
   const handlePageSizeChange = (newPageSize: number) => {
-    setPageSize(newPageSize);
-    dispatch(setCurrentPage(1));
+    setQuery({ page_size: newPageSize, page: null }, { replace: true });
   };
 
   // ── Row Selection & Funding Handlers ──

@@ -10,22 +10,48 @@ import SearchFilterRow from "../components/SearchFilterRow";
 import { useAppDispatch, useAppSelector } from "../redux/hooks";
 import { REFERRALS_TAB } from "../types/common.types";
 import ReferralFilters, {
+  PERIOD_OPTIONS,
   ReferralFilterState,
 } from "../components/referrals/ReferralFilters";
 import ReferralsTable from "../components/referrals/ReferralsTable";
 import ReferralDetailModal from "../components/referrals/ReferralDetailModal";
 import ExportReferralsModal from "../components/referrals/ExportReferralDataModal";
+import { QuerySpec, tabForValue, tabMappingValues, useUrlQueryState, validators } from "../utils/useUrlQueryState";
 
 type UITabType = keyof typeof REFERRALS_TAB;
 
+const FILTER_KEYS = ["period", "created_at_after", "created_at_before"] as const satisfies readonly (keyof ReferralFilterState)[];
+
+type ReferralQueryKey = "role" | "search" | "page" | "page_size" | (typeof FILTER_KEYS)[number];
+
+/** Everything that defines the current view lives in the URL. */
+const REFERRAL_QUERY_SPEC: QuerySpec<ReferralQueryKey> = {
+  role: { values: tabMappingValues(REFERRALS_TAB) },
+  search: { validate: validators.text(100) },
+  page: { default: "1", validate: validators.positiveInt },
+  page_size: { default: "10", values: ["5", "10", "25", "50"] },
+  period: { values: PERIOD_OPTIONS.map((o) => o.value).filter(Boolean) },
+  created_at_after: { validate: validators.isoDate },
+  created_at_before: { validate: validators.isoDate },
+};
+
 export default function ReferralPage() {
   const dispatch = useAppDispatch();
-const [exportOpen, setExportOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
-  const [activeTab, setActiveTab] = useState<UITabType>("all");
-  const [filters, setFilters] = useState<ReferralFilterState>({});
+  const [query, setQuery] = useUrlQueryState(REFERRAL_QUERY_SPEC);
+  const activeTab = tabForValue(REFERRALS_TAB, query.role) as UITabType;
+  const searchQuery = query.search;
+  const currentPage = Number(query.page);
+  const pageSize = Number(query.page_size);
+
+  const filterKey = FILTER_KEYS.map((key) => query[key]).join("|");
+  const filters = useMemo<ReferralFilterState>(
+    () =>
+      Object.fromEntries(FILTER_KEYS.filter((key) => query[key]).map((key) => [key, query[key]])) as ReferralFilterState,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filterKey],
+  );
+
+  const [exportOpen, setExportOpen] = useState(false);
   const [selectedReferralId, setSelectedReferralId] = useState<string | null>(
     null,
   );
@@ -43,47 +69,48 @@ const [exportOpen, setExportOpen] = useState(false);
     dispatch(getDashboardStats());
   }, [dispatch]);
 
-  // Fetch List whenever dependencies change
+  // Shared by the list fetch and the export, so the export always matches what's on screen.
+  const listParams = useMemo(
+    () => ({
+      search: searchQuery.trim() || undefined,
+      role: query.role || undefined,
+      period: filters.period || undefined,
+      created_at_after: filters.created_at_after || undefined,
+      created_at_before: filters.created_at_before || undefined,
+    }),
+    [searchQuery, query.role, filters],
+  );
+
   useEffect(() => {
-    const roleParam = activeTab === "all" ? undefined : activeTab;
+    dispatch(fetchReferrals({ page: currentPage, page_size: pageSize, ...listParams }));
+  }, [dispatch, currentPage, pageSize, listParams]);
 
-    dispatch(
-      fetchReferrals({
-        page: currentPage,
-        page_size: pageSize,
-        search: searchQuery || undefined,
-        role: roleParam,
-        period: filters.period || undefined,
-        created_at_after: filters.created_at_after || undefined,
-        created_at_before: filters.created_at_before || undefined,
-      }),
-    );
-  }, [dispatch, currentPage, pageSize, activeTab, searchQuery, filters]);
+  // A shared link can point past the last page once the data has changed
+  useEffect(() => {
+    if (loading || totalCount === 0) return;
+    const lastPage = Math.max(1, Math.ceil(totalCount / pageSize));
+    if (currentPage > lastPage) setQuery({ page: lastPage }, { replace: true });
+  }, [loading, totalCount, pageSize, currentPage, setQuery]);
 
-  // Handlers
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setSearchQuery(e.target.value);
-    setCurrentPage(1);
+    setQuery({ search: e.target.value, page: null });
   };
 
   const handleTabChange = (tab: UITabType) => {
-    setActiveTab(tab);
-    setCurrentPage(1);
+    setQuery({ role: REFERRALS_TAB[tab], page: null });
   };
 
-  const handleFiltersChange = (newFilters: ReferralFilterState) => {
-    setFilters(newFilters);
-    setCurrentPage(1);
+  const handleFiltersChange = (next: ReferralFilterState) => {
+    const patch = Object.fromEntries(FILTER_KEYS.map((key) => [key, next[key] || null]));
+    setQuery({ ...patch, page: null });
   };
 
-  // MUI TablePagination is 0-indexed, so we add 1 for our API state
   const handleChangePage = (_: unknown, newPage: number) => {
-    setCurrentPage(newPage + 1);
+    setQuery({ page: newPage + 1 }, { replace: true });
   };
 
   const handlePageSizeChange = (newPageSize: number) => {
-    setPageSize(newPageSize);
-    setCurrentPage(1);
+    setQuery({ page_size: newPageSize, page: null }, { replace: true });
   };
 
   const handleViewReferral = (referralId: string) => {
@@ -213,18 +240,12 @@ const [exportOpen, setExportOpen] = useState(false);
         isOpen={!!selectedReferralId}
         onClose={() => setSelectedReferralId(null)}
       />
-      
+
        {/* Export modal — exports the currently filtered view */}
             <ExportReferralsModal
               isOpen={exportOpen}
               onClose={() => setExportOpen(false)}
-              params={{
-               search: searchQuery || undefined,
-          role: activeTab === "all" ? undefined : activeTab,
-          period: filters.period || undefined,
-          created_at_after: filters.created_at_after || undefined,
-          created_at_before: filters.created_at_before || undefined,
-              }}
+              params={listParams}
             />
     </Box>
   );

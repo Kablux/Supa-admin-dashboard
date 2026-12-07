@@ -18,7 +18,8 @@ import {
 } from "../api/xhrHelper";
 import PromotionsTable from "../components/promotions/Table";
 import SearchFilterRow from "../components/SearchFilterRow";
-import { Promotion, CreatePromotionPayload } from "../types/common.types";
+import { Promotion, CreatePromotionPayload, DiscountType } from "../types/common.types";
+import { QuerySpec, useUrlQueryState, validators } from "../utils/useUrlQueryState";
 import OverviewCards, { OverviewItem } from "../components/OverviewCard";
 import CreateEditPromotionModal from "../components/promotions/CreateEditModal";
 import ViewPromotionModal from "../components/promotions/ViewModal";
@@ -29,15 +30,26 @@ import AppButton from "../components/common/AppButton";
 import ConfirmDeleteModal from "../components/promotions/DeleteModal";
 import toast from "react-hot-toast";
 
+const DISCOUNT_TYPES: readonly DiscountType[] = ["PERCENTAGE", "FIXED"];
+
+/** Everything that defines the current list lives in the URL */
+const CAMPAIGN_QUERY_SPEC: QuerySpec<"search" | "discount_type" | "is_active" | "page" | "page_size"> = {
+  search: { validate: validators.text(100) },
+  discount_type: { values: DISCOUNT_TYPES },
+  is_active: { values: ["true", "false"] },
+  page: { default: "1", validate: validators.positiveInt },
+  page_size: { default: "10", values: ["10", "25", "50", "100"] },
+};
+
 export default function CampaignPage() {
   const dispatch = useDispatch<AppDispatch>();
 
-  const [search, setSearch] = useState("");
-  const [discountTypeFilter, setDiscountTypeFilter] = useState<string>("");
-  const [activeFilter, setActiveFilter] = useState<string>("");
-
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(10);
+  const [query, setQuery] = useUrlQueryState(CAMPAIGN_QUERY_SPEC);
+  const search = query.search;
+  const discountTypeFilter = query.discount_type as DiscountType | "";
+  const activeFilter = query.is_active;
+  const currentPage = Number(query.page);
+  const pageSize = Number(query.page_size);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingPromo, setEditingPromo] = useState<Promotion | null>(null);
@@ -55,16 +67,23 @@ const [deletingPromo, setDeletingPromo] = useState<Promotion | null>(null);
   useEffect(() => {
     dispatch(
       fetchPromotions({
-        page: page + 1,
+        page: currentPage,
         page_size: pageSize,
-        search: search || undefined,
-        discount_type: (discountTypeFilter as any) || undefined,
+        search: search.trim() || undefined,
+        discount_type: discountTypeFilter || undefined,
         is_active: activeFilter === "" ? undefined : activeFilter === "true",
       })
     );
-  }, [dispatch, page, pageSize, search, discountTypeFilter, activeFilter]);
-  
-  
+  }, [dispatch, currentPage, pageSize, search, discountTypeFilter, activeFilter]);
+
+
+  useEffect(() => {
+    if (promotions.loading || promotions.count === 0) return;
+    const lastPage = Math.max(1, Math.ceil(promotions.count / pageSize));
+    if (currentPage > lastPage) setQuery({ page: lastPage }, { replace: true });
+  }, [promotions.loading, promotions.count, pageSize, currentPage, setQuery]);
+
+
   const promoStats: OverviewItem[] = [
     {
       title: "Total Promos",
@@ -121,13 +140,13 @@ const handleConfirmDelete = async () => {
       setDeletingPromo(null);
     } catch (error: any) {
       toast.error(
-        typeof error === "string" 
-          ? error 
+        typeof error === "string"
+          ? error
           : error?.message || "Failed to delete promotion"
       );
     }
   };
-  
+
   const handleFormSubmit = async (payload: CreatePromotionPayload) => {
     try {
       if (editingPromo) {
@@ -142,8 +161,8 @@ const handleConfirmDelete = async () => {
       setModalOpen(false);
     } catch (error: any) {
       toast.error(
-        typeof error === "string" 
-          ? error 
+        typeof error === "string"
+          ? error
           : error?.message || "Failed to save promotion"
       );
     }
@@ -151,16 +170,13 @@ const handleConfirmDelete = async () => {
 
   return (
     <Box className="fade-in" sx={{ p: 1, display: "flex", flexDirection: "column", gap: 3.5 }}>
-    
+
       {/* Search & Filters Row */}
       <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap-reverse", gap: 2 }}>
         <Box className="md:max-w-xl w-full">
           <SearchFilterRow
             value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(0);
-            }}
+            onChange={(e) => setQuery({ search: e.target.value, page: null })}
             placeholder="Search promo name, code, description..."
           />
         </Box>
@@ -184,7 +200,7 @@ const handleConfirmDelete = async () => {
                 Create Promotion
               </AppButton>
 </Box>
-       
+
       </Box>
 
       {/* Overview Cards Block */}
@@ -211,10 +227,7 @@ const handleConfirmDelete = async () => {
           <Select
             value={discountTypeFilter}
             displayEmpty
-            onChange={(e) => {
-              setDiscountTypeFilter(e.target.value);
-              setPage(0);
-            }}
+            onChange={(e) => setQuery({ discount_type: e.target.value, page: null })}
             sx={{
               fontSize: 14,
               borderRadius: "8px",
@@ -241,10 +254,7 @@ const handleConfirmDelete = async () => {
           <Select
             value={activeFilter}
             displayEmpty
-            onChange={(e) => {
-              setActiveFilter(e.target.value);
-              setPage(0);
-            }}
+            onChange={(e) => setQuery({ is_active: e.target.value, page: null })}
             sx={{
               fontSize: 14,
               borderRadius: "8px",
@@ -272,14 +282,12 @@ const handleConfirmDelete = async () => {
       {/* Promotions List Table */}
       <PromotionsTable
         promotions={promotions}
-        page={page}
+        page={currentPage - 1}
         pageSize={pageSize}
         deletingId={deletingId}
-        onPageChange={setPage}
-        onPageSizeChange={(size) => {
-          setPageSize(size);
-          setPage(0);
-        }}
+        // Paging replaces the history entry, so Back doesn't step through every page.
+        onPageChange={(tablePage) => setQuery({ page: tablePage + 1 }, { replace: true })}
+        onPageSizeChange={(size) => setQuery({ page_size: size, page: null }, { replace: true })}
         onRowClick={(promo) => setViewingPromo(promo)}
         onEdit={handleOpenEdit}
         onDelete={handleOpenDelete}
@@ -301,7 +309,7 @@ const handleConfirmDelete = async () => {
         onClose={() => setViewingPromo(null)}
         onEdit={(promo) => handleOpenEdit(promo)}
       />
-      
+
       <ConfirmDeleteModal
         open={Boolean(deletingPromo)}
         isDeleting={Boolean(deletingId)}
