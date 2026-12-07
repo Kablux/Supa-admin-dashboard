@@ -22,6 +22,10 @@ import TransactionSummaryCards from "../components/transactions/SummaryCard";
 import TransactionAnalyticsSection from "../components/transactions/AnalyticsSection";
 import TransactionsFilterModal, { TRANSACTION_FILTER_OPTIONS } from "../components/transactions/FilterModal";
 import TransactionDetailModal from "../components/transactions/TransactionDetailModal";
+import ExportTransactionsModal, {
+  ExportTransactionsTarget,
+} from "../components/transactions/ExportTransactionsModal";
+import FileDownloadRoundedIcon from "@mui/icons-material/FileDownloadRounded";
 import { ApprovalQueueStatus, Transaction, TransactionFilterState } from "../types/common.types";
 import { QuerySpec, useUrlQueryState, validators } from "../utils/useUrlQueryState";
 
@@ -85,6 +89,7 @@ export default function TransactionsPage() {
   const pageSize = Number(query.page_size);
 
   const [filterModalOpen, setFilterModalOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
   const [statusMenuAnchor, setStatusMenuAnchor] = useState<HTMLElement | null>(null);
 
@@ -114,7 +119,6 @@ export default function TransactionsPage() {
   } = useAppSelector((state) => state.transactions);
 
   // The slice needs the current view/queue to update rows after approve/decline; keep it in step with the URL.
-  // Declared before the fetch effect so the slice is updated first.
   useEffect(() => {
     dispatch(setTransactionsView(view));
     dispatch(setWithdrawalStatus(withdrawalStatus));
@@ -122,19 +126,26 @@ export default function TransactionsPage() {
 
   useEffect(() => {
     const base = { page: currentPage, page_size: pageSize, search: search.trim() || undefined };
-    // The withdrawal queue has its own endpoint and ignores the advanced filters.
     if (isWithdrawalQueue) dispatch(fetchPendingApprovals({ ...base, status: withdrawalStatus }));
     else dispatch(fetchTransactions({ ...base, ...filters }));
   }, [dispatch, currentPage, pageSize, search, filters, isWithdrawalQueue, withdrawalStatus]);
 
-  // A shared link can point past the last page once the data has changed
+  // Export the current view, search and filters (no filters = everything).
+  const exportTarget = useMemo<ExportTransactionsTarget>(
+    () =>
+      isWithdrawalQueue
+        ? { view: "withdrawals", status: withdrawalStatus, search: search.trim() || undefined }
+        : { view: "all", params: { search: search.trim() || undefined, ...filters } },
+    [isWithdrawalQueue, withdrawalStatus, search, filters],
+  );
+
   useEffect(() => {
     if (isLoading || totalCount === 0) return;
     const lastPage = Math.max(1, Math.ceil(totalCount / pageSize));
     if (currentPage > lastPage) setQuery({ page: lastPage }, { replace: true });
   }, [isLoading, totalCount, pageSize, currentPage, setQuery]);
 
-  // Keep the "Withdrawal requests" badge fresh on load and whenever the list reloads.
+
   useEffect(() => {
     dispatch(fetchPendingWithdrawalCount());
   }, [dispatch, view]);
@@ -154,7 +165,6 @@ export default function TransactionsPage() {
   };
 
   const handleViewChange = (_: React.SyntheticEvent, next: TransactionsView) => {
-    // Each view has its own filters, so a switch starts clean; the queue opens on pending.
     setQuery({
       ...CLEARED_FILTERS,
       view: next,
@@ -246,6 +256,27 @@ export default function TransactionsPage() {
             placeholder="Search by ID, reference, or user email..."
           />
         </Box>
+
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+        {/* Exports the current view with its search and filters. */}
+        <Button
+          onClick={() => setExportOpen(true)}
+          startIcon={<FileDownloadRoundedIcon sx={{ fontSize: 18 }} />}
+          sx={{
+            height: 42,
+            px: 2.5,
+            borderRadius: "8px",
+            textTransform: "none",
+            fontSize: 13.5,
+            fontWeight: 600,
+            color: "var(--text-primary)",
+            backgroundColor: "rgba(255, 255, 255, 0.03)",
+            border: "2px solid var(--border)",
+            "&:hover": { backgroundColor: "var(--bg-card-hover)" },
+          }}
+        >
+          Export
+        </Button>
 
         {isWithdrawalQueue && (
           <>
@@ -350,6 +381,7 @@ export default function TransactionsPage() {
           Filters {activeFiltersCount > 0 ? `(${activeFiltersCount})` : ""}
         </Button>
         )}
+        </Box>
       </Box>
 
       {/* Transactions Table */}
@@ -373,6 +405,14 @@ export default function TransactionsPage() {
         transaction={selectedTx}
         open={!!selectedTx}
         onClose={() => setSelectedTx(null)}
+      />
+
+      {/* Export Modal. Keyed by view/queue so its default columns reset when they differ. */}
+      <ExportTransactionsModal
+        key={isWithdrawalQueue ? `withdrawals-${withdrawalStatus}` : "all"}
+        isOpen={exportOpen}
+        onClose={() => setExportOpen(false)}
+        target={exportTarget}
       />
 
       {/* Filter Modal */}

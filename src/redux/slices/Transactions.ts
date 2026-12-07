@@ -7,6 +7,7 @@ import {
   approveTransaction,
   rejectTransaction,
 } from "../../api/xhrHelper";
+import { unwrapTransactionsPage } from "../../api/xhr";
 import {
   ApprovalQueueStatus,
   Transaction,
@@ -103,15 +104,11 @@ const transactionsSlice = createSlice({
       .addCase(fetchTransactions.fulfilled, (state, action) => {
         if (action.meta.requestId !== state.latestRequestId) return;
         state.isLoading = false;
-
-        // Backend nests the page inside results[0]; tolerate a flat shape too.
-        const resultContainer = action.payload.results?.[0] as any;
-
-        state.items = resultContainer?.results || (action.payload as any).results || [];
-        state.totalCount = action.payload.count || 0;
-
-        state.totalIncome = (action.payload as any).total_income || resultContainer?.total_income || "0";
-        state.totalExpense = (action.payload as any).total_expense || resultContainer?.total_expense || "0";
+        const page = unwrapTransactionsPage(action.payload);
+        state.items = page.results;
+        state.totalCount = page.count;
+        state.totalIncome = page.totalIncome;
+        state.totalExpense = page.totalExpense;
       })
       .addCase(fetchTransactions.rejected, (state, action) => {
         if (action.meta.requestId !== state.latestRequestId) return;
