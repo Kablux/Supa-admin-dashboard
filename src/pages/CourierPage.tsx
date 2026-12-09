@@ -24,6 +24,20 @@ import ApproveKycConfirmationModal from "../components/courier/ApproveKycModal";
 import RejectKycConfirmationModal from "../components/courier/RejectKycModal";
 import UnsuspendRiderModal from "../components/courier/UnsuspendRiderModal";
 import RiderDetailsModal from "../components/courier/RiderDetailsModal/RiderDetailsModal";
+import BulkActionBar, { BulkActionButton } from "../components/common/BulkActionBar";
+import BulkActionDialog from "../components/common/BulkActionDialog";
+import VerifiedUserIcon from "@mui/icons-material/VerifiedUser";
+import CancelIcon from "@mui/icons-material/Cancel";
+import LockOpenIcon from "@mui/icons-material/LockOpen";
+import { courierService } from "../api/xhr";
+import { BulkItemError, BulkResult } from "../utils/runBulk";
+import { useRowSelection } from "../utils/useRowSelection";
+import {
+  canApproveKyc,
+  canRejectKyc,
+  canUnsuspend,
+  riderFullName,
+} from "../components/courier/riderEligibility";
 
 type CourierTab = "riders" | "users" | "referrals";
 
@@ -33,8 +47,30 @@ const courierTabs = [
   { label: "Referrals", value: "referrals" },
 ] as const;
 
-const riderFullName = (rider?: CourierRider | null) =>
-  rider ? `${rider.first_name} ${rider.last_name}` : undefined;
+type BulkKind = "approve" | "reject" | "unsuspend";
+
+/** Courier endpoints can answer 200 with `{ success: false }`; count that as a failure too. */
+const ensureOk = (res: unknown) => {
+  const body = res as { success?: boolean; error?: string } | undefined;
+  if (body?.success === false) throw new BulkItemError(body.error || "Request was not accepted");
+};
+
+/** One request per rider. Called directly (not via thunks) so a run doesn't re-render the table per request. */
+const BULK_ACTIONS: Record<BulkKind, (rider: CourierRider, reason: string) => Promise<unknown>> = {
+  approve: async (rider) => ensureOk(await courierService.approveRiderKyc(rider.id)),
+  reject: async (rider, reason) => ensureOk(await courierService.rejectRiderKyc(rider.id, reason)),
+  unsuspend: async (rider) => ensureOk(await courierService.unsuspendRider(rider.id)),
+};
+
+/** "2 of the selected riders aren't suspended and will be skipped." (or nothing when none are skipped) */
+const skippedNote = (selected: number, eligible: number, reason: string) => {
+  const skipped = selected - eligible;
+  if (skipped <= 0) return undefined;
+  return `${skipped} of the selected riders ${reason} and will be skipped.`;
+};
+
+const riderId = (rider: CourierRider) => rider.id;
+const riderLabel = (rider: CourierRider) => `${riderFullName(rider)} · ${rider.email}`;
 
 const optionValues = (options: { value: string }[]) => options.map((o) => o.value);
 
@@ -115,6 +151,36 @@ export default function CourierManagementPage() {
     if (currentPage > lastPage) setQuery({ page: lastPage }, { replace: true });
   }, [activeList.loading, activeList.count, pageSize, currentPage, setQuery]);
 
+
+  // ── Bulk selection (Riders tab) ──
+  // Scoped to what's on screen: changing tab, search, filters or page clears it.
+  const riderIds = useMemo(() => riders.data.map(riderId), [riders.data]);
+  const selectionKey = `${activeTab}|${search}|${accountStatus}|${kycStatus}|${vehicleType}|${currentPage}|${pageSize}`;
+  const selection = useRowSelection(riderIds, selectionKey);
+  const [bulkKind, setBulkKind] = useState<BulkKind | null>(null);
+
+  // Each action only runs on the selected riders it applies to (same rules as the details modal).
+  const bulkTargets = useMemo(() => {
+    const picked = riders.data.filter((r) => selection.selected.has(r.id));
+    return {
+      picked,
+      approve: picked.filter(canApproveKyc),
+      reject: picked.filter(canRejectKyc),
+      unsuspend: picked.filter(canUnsuspend),
+    };
+  }, [riders.data, selection.selected]);
+
+  const { deselect } = selection;
+  const handleBulkFinished = useCallback(
+    (result: BulkResult<CourierRider>) => {
+      // Keep failed/unstarted rows selected so they can be retried; refetch once for fresh statuses.
+      deselect(result.succeeded.map(riderId));
+      if (result.succeeded.length > 0) refetchRiders();
+    },
+    [deselect, refetchRiders],
+  );
+
+  const handleRowClick = useCallback((rider: CourierRider) => setSelectedRider(rider), []);
 
   const handleTabChange = (newValue: CourierTab) => {
     setQuery({ view: newValue, kyc_status: null, vehicle_type: null, page: null });
@@ -293,14 +359,45 @@ export default function CourierManagementPage() {
 
       {/* Riders */}
       {activeTab === "riders" && (
-        <RidersTable
-          riders={riders}
-          page={page}
-          pageSize={pageSize}
-          onPageChange={handlePageChange}
-          onPageSizeChange={handlePageSizeChange}
-          onRowClick={(rider) => setSelectedRider(rider)}
-        />
+        <>
+          <BulkActionBar count={bulkTargets.picked.length} noun="rider" onClear={selection.clear}>
+            <BulkActionButton
+              label="Approve KYC"
+              tone="success"
+              icon={<VerifiedUserIcon sx={{ fontSize: 16 }} />}
+              eligible={bulkTargets.approve.length}
+              onClick={() => setBulkKind("approve")}
+            />
+            <BulkActionButton
+              label="Reject KYC"
+              tone="danger"
+              icon={<CancelIcon sx={{ fontSize: 16 }} />}
+              eligible={bulkTargets.reject.length}
+              onClick={() => setBulkKind("reject")}
+            />
+            <BulkActionButton
+              label="Unsuspend"
+              tone="neutral"
+              icon={<LockOpenIcon sx={{ fontSize: 16 }} />}
+              eligible={bulkTargets.unsuspend.length}
+              onClick={() => setBulkKind("unsuspend")}
+            />
+          </BulkActionBar>
+
+          <RidersTable
+            riders={riders}
+            page={page}
+            pageSize={pageSize}
+            onPageChange={handlePageChange}
+            onPageSizeChange={handlePageSizeChange}
+            onRowClick={handleRowClick}
+            selectedIds={selection.selected}
+            allSelected={selection.allSelected}
+            someSelected={selection.someSelected}
+            onToggleRow={selection.toggle}
+            onTogglePage={selection.setPage}
+          />
+        </>
       )}
 
       {/* Users */}
@@ -350,6 +447,67 @@ export default function CourierManagementPage() {
         loading={Boolean(unsuspendingId)}
         onClose={() => setUnsuspendingRiderId(null)}
         onConfirm={handleConfirmUnsuspend}
+      />
+
+      {/* Bulk actions: confirm → progress → summary with retry */}
+      <BulkActionDialog<CourierRider>
+        open={bulkKind === "approve"}
+        onClose={() => setBulkKind(null)}
+        title="Approve KYC"
+        runningVerb="Approving KYC for"
+        doneVerb="approved"
+        tone="success"
+        noun="rider"
+        items={bulkTargets.approve}
+        getId={riderId}
+        getLabel={riderLabel}
+        description="Each rider's KYC is approved and their account activated, the same as approving one at a time."
+        skippedNote={skippedNote(bulkTargets.picked.length, bulkTargets.approve.length, "don't have KYC awaiting review")}
+        runOne={BULK_ACTIONS.approve}
+        onFinished={handleBulkFinished}
+      />
+
+      <BulkActionDialog<CourierRider>
+        open={bulkKind === "reject"}
+        onClose={() => setBulkKind(null)}
+        title="Reject KYC"
+        runningVerb="Rejecting KYC for"
+        doneVerb="rejected"
+        tone="danger"
+        noun="rider"
+        items={bulkTargets.reject}
+        getId={riderId}
+        getLabel={riderLabel}
+        description="Riders are told what to fix before resubmitting their documents."
+        skippedNote={skippedNote(
+          bulkTargets.picked.length,
+          bulkTargets.reject.length,
+          "aren't pending approval with KYC awaiting review",
+        )}
+        reason={{
+          label: "Reason for rejection",
+          placeholder: "Explain what needs to be corrected...",
+          helper: "The same reason is sent to every rider listed above.",
+        }}
+        runOne={BULK_ACTIONS.reject}
+        onFinished={handleBulkFinished}
+      />
+
+      <BulkActionDialog<CourierRider>
+        open={bulkKind === "unsuspend"}
+        onClose={() => setBulkKind(null)}
+        title="Unsuspend"
+        runningVerb="Unsuspending"
+        doneVerb="unsuspended"
+        tone="neutral"
+        noun="rider"
+        items={bulkTargets.unsuspend}
+        getId={riderId}
+        getLabel={riderLabel}
+        description="Riders regain access to their accounts and can receive orders again."
+        skippedNote={skippedNote(bulkTargets.picked.length, bulkTargets.unsuspend.length, "aren't suspended")}
+        runOne={BULK_ACTIONS.unsuspend}
+        onFinished={handleBulkFinished}
       />
 
       {/* Rider Details Modal */}

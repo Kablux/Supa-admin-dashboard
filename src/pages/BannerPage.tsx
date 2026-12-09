@@ -16,6 +16,18 @@ import DeleteBannerDialog from "../components/banners/DeleteBannerDialog";
 import { TablePagination } from "@mui/material";
 import BannerFormModal from "../components/banners/modal/BannerFormModal";
 import { QuerySpec, useUrlQueryState, validators } from "../utils/useUrlQueryState";
+import { deleteBannerById } from "../api/xhr";
+import { useRowSelection } from "../utils/useRowSelection";
+import { BulkResult } from "../utils/runBulk";
+import BulkActionBar, { BulkActionButton } from "../components/common/BulkActionBar";
+import BulkActionDialog from "../components/common/BulkActionDialog";
+import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined";
+
+/** One request per banner, called directly (not via the thunk) so a run doesn't re-render per item. */
+const deleteBanner = (banner: Banner) => deleteBannerById(banner.id);
+const bannerId = (banner: Banner) => banner.id;
+const bannerLabel = (banner: Banner) =>
+  [banner.title || "Untitled banner", banner.is_active ? "active" : "inactive"].join(" · ");
 
 const BANNER_AUDIENCES: readonly BannerAudience[] = ["all", "rider", "driver"];
 
@@ -80,10 +92,26 @@ export default function BannersPage(): React.ReactElement {
     if (currentPage > lastPage) setQuery({ page: lastPage }, { replace: true });
   }, [isLoading, count, pageSize, currentPage, setQuery]);
 
-  const handleEdit = (banner: Banner) => {
+  // ── Bulk delete ──
+  const pageIds = useMemo(() => list.map(bannerId), [list]);
+  const selection = useRowSelection(pageIds, JSON.stringify(listParams));
+  const { deselect } = selection;
+  const pickedBanners = useMemo(() => list.filter((b) => selection.selected.has(b.id)), [list, selection.selected]);
+  const pickedActive = pickedBanners.filter((b) => b.is_active).length;
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+
+  const handleBulkFinished = useCallback(
+    (result: BulkResult<Banner>) => {
+      deselect(result.succeeded.map(bannerId));
+      reload();
+    },
+    [deselect, reload],
+  );
+
+  const handleEdit = useCallback((banner: Banner) => {
     setEditTarget(banner);
     setFormOpen(true);
-  };
+  }, []);
 
   const handleFormClose = () => {
     setFormOpen(false);
@@ -91,7 +119,7 @@ export default function BannersPage(): React.ReactElement {
     reload();
   };
 
-  const handleToggleActive = async (
+  const handleToggleActive = useCallback(async (
     event: React.MouseEvent,
     banner: Banner
   ) => {
@@ -107,7 +135,7 @@ export default function BannersPage(): React.ReactElement {
     );
 
     setTogglingId(null);
-  };
+  }, [dispatch]);
 
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
@@ -245,7 +273,27 @@ export default function BannersPage(): React.ReactElement {
           />
         </Box>
 
+        {/* Bulk delete for the selected banners */}
+        {pickedBanners.length > 0 && (
+          <Box sx={{ px: 2.5, pt: 2 }}>
+            <BulkActionBar count={pickedBanners.length} noun="banner" onClear={selection.clear}>
+              <BulkActionButton
+                label="Delete"
+                tone="danger"
+                icon={<DeleteOutlinedIcon sx={{ fontSize: 16 }} />}
+                eligible={pickedBanners.length}
+                onClick={() => setBulkDeleteOpen(true)}
+              />
+            </BulkActionBar>
+          </Box>
+        )}
+
         <BannerTable
+          selectedIds={selection.selected}
+          allSelected={selection.allSelected}
+          someSelected={selection.someSelected}
+          onToggleRow={selection.toggle}
+          onTogglePage={selection.setPage}
           list={list}
           isLoading={isLoading}
           isFiltered={isFiltered}
@@ -300,6 +348,28 @@ export default function BannersPage(): React.ReactElement {
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDeleteConfirm}
         loading={mutateStatus === "loading" && Boolean(deleteTarget)}
+      />
+
+      <BulkActionDialog<Banner>
+        open={bulkDeleteOpen}
+        onClose={() => setBulkDeleteOpen(false)}
+        title="Delete banners"
+        verb="Delete"
+        runningVerb="Deleting"
+        doneVerb="deleted"
+        tone="danger"
+        noun="banner"
+        items={pickedBanners}
+        getId={bannerId}
+        getLabel={bannerLabel}
+        description={`This permanently deletes the banners below and can't be undone.${
+          pickedActive > 0
+            ? ` ${pickedActive} of them ${pickedActive === 1 ? "is" : "are"} live and will disappear from the app straight away.`
+            : ""
+        }`}
+        confirmPhrase="DELETE"
+        runOne={deleteBanner}
+        onFinished={handleBulkFinished}
       />
 
       <BannerPreviewDialog

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Box, Button, Typography } from "@mui/material";
 import PeopleIcon from "@mui/icons-material/People";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
@@ -21,7 +21,19 @@ import RiderDetailsModal from "../components/rider/RideDetailsModal";
 import SearchFilterRow from "../components/SearchFilterRow";
 import ExportRidersModal from "../components/rider/ExportRiderDataModal";
 import RiderFilters from "../components/rider/RiderFilterModal/RiderFilter";
-import { RiderFilterState, RiderQueryParams, RiderStatus } from "../types/auth";
+import { Rider, RiderFilterState, RiderQueryParams, RiderStatus } from "../types/auth";
+import { verifyRiderEmail } from "../api/xhr";
+import { useRowSelection } from "../utils/useRowSelection";
+import { BulkResult } from "../utils/runBulk";
+import BulkActionBar, { BulkActionButton } from "../components/common/BulkActionBar";
+import BulkActionDialog from "../components/common/BulkActionDialog";
+import VerifiedUserIcon from "@mui/icons-material/VerifiedUser";
+
+/** Same rule as the details modal's "Verify Rider" button. */
+const canVerify = (rider: Rider) => rider.status === "pending_verification";
+const riderId = (rider: Rider) => rider.id;
+const riderLabel = (rider: Rider) => `${rider.full_name || "Unnamed rider"} · ${rider.email}`;
+const verifyRider = (rider: Rider) => verifyRiderEmail(rider.id);
 
 type UITabType = keyof typeof TAB_MAPPING;
 
@@ -126,6 +138,34 @@ export default function RidersPage() {
     dispatch(fetchRiders(riderQueryParams));
   }, [dispatch, riderQueryParams]);
 
+  // ── Bulk verify ──
+  // Selection covers only what's on screen: any search/tab/filter/page change clears it.
+  const pageRiderIds = useMemo(() => ridersList.map(riderId), [ridersList]);
+  const selection = useRowSelection(pageRiderIds, JSON.stringify(riderQueryParams));
+  const [bulkVerifyOpen, setBulkVerifyOpen] = useState(false);
+
+  const { pickedRiders, verifiable } = useMemo(() => {
+    const picked = ridersList.filter((r) => selection.selected.has(r.id));
+    return { pickedRiders: picked, verifiable: picked.filter(canVerify) };
+  }, [ridersList, selection.selected]);
+
+  const skippedCount = pickedRiders.length - verifiable.length;
+
+  const { deselect } = selection;
+  const handleBulkFinished = useCallback(
+    (result: BulkResult<Rider>) => {
+      // Keep failed rows selected for retry; refresh the list and the summary cards once.
+      deselect(result.succeeded.map(riderId));
+      if (result.succeeded.length > 0) {
+        dispatch(fetchRiders(riderQueryParams));
+        dispatch(getDashboardStats());
+      }
+    },
+    [deselect, dispatch, riderQueryParams],
+  );
+
+  const handleViewRider = useCallback((id: string) => setSelectedRiderId(id), []);
+
   // Search, tab and filter changes add a history entry (Back undoes them) and go back to page 1.
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setQuery({ search: e.target.value, page: null });
@@ -151,7 +191,7 @@ export default function RidersPage() {
     setQuery({ page_size: newPageSize, page: null }, { replace: true });
   };
 
-  const riderStats: OverviewItem[] = [
+  const riderStats = useMemo<OverviewItem[]>(() => [
     {
       title: "Total Rider",
       value: ridersummary?.total,
@@ -172,7 +212,7 @@ export default function RidersPage() {
       value: ridersummary?.suspended,
       icon: <BlockIcon color="error" />,
     },
-  ];
+  ], [ridersummary]);
 
   return (
     <Box
@@ -258,6 +298,17 @@ export default function RidersPage() {
         </Box>
       </Box>
 
+      {/* Bulk actions for the selected riders */}
+      <BulkActionBar count={pickedRiders.length} noun="rider" onClear={selection.clear}>
+        <BulkActionButton
+          label="Verify"
+          tone="success"
+          icon={<VerifiedUserIcon sx={{ fontSize: 16 }} />}
+          eligible={verifiable.length}
+          onClick={() => setBulkVerifyOpen(true)}
+        />
+      </BulkActionBar>
+
       {/* Riders Table */}
       <RidersTable
         isLoading={isLoading}
@@ -267,7 +318,34 @@ export default function RidersPage() {
         pageSize={pageSize}
         onPageChange={handleChangePage}
         onPageSizeChange={handlePageSizeChange}
-        onViewRider={(id) => setSelectedRiderId(id)}
+        onViewRider={handleViewRider}
+        selectedIds={selection.selected}
+        allSelected={selection.allSelected}
+        someSelected={selection.someSelected}
+        onToggleRow={selection.toggle}
+        onTogglePage={selection.setPage}
+      />
+
+      <BulkActionDialog<Rider>
+        open={bulkVerifyOpen}
+        onClose={() => setBulkVerifyOpen(false)}
+        title="Verify riders"
+        verb="Verify"
+        runningVerb="Verifying"
+        doneVerb="verified"
+        tone="success"
+        noun="rider"
+        items={verifiable}
+        getId={riderId}
+        getLabel={riderLabel}
+        description="Each rider is verified exactly as the Verify Rider button does for one rider."
+        skippedNote={
+          skippedCount > 0
+            ? `${skippedCount} of the selected riders aren't pending verification and will be skipped.`
+            : undefined
+        }
+        runOne={verifyRider}
+        onFinished={handleBulkFinished}
       />
 
       {/* Details modal */}

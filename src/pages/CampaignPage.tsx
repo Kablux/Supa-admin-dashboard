@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
   Box,
@@ -29,6 +29,18 @@ import RunningWithErrorsIcon from "@mui/icons-material/RunningWithErrors";
 import AppButton from "../components/common/AppButton";
 import ConfirmDeleteModal from "../components/promotions/DeleteModal";
 import toast from "react-hot-toast";
+import { deletePromotionXHR } from "../api/xhr";
+import { useRowSelection } from "../utils/useRowSelection";
+import { BulkResult } from "../utils/runBulk";
+import BulkActionBar, { BulkActionButton } from "../components/common/BulkActionBar";
+import BulkActionDialog from "../components/common/BulkActionDialog";
+import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined";
+
+
+const deletePromotionById = (promo: Promotion) => deletePromotionXHR(promo.id);
+const promoId = (promo: Promotion) => promo.id;
+const promoLabel = (promo: Promotion) =>
+  [promo.name || "Untitled promotion", (promo as { code?: string }).code].filter(Boolean).join(" · ");
 
 const DISCOUNT_TYPES: readonly DiscountType[] = ["PERCENTAGE", "FIXED"];
 
@@ -64,17 +76,41 @@ const [deletingPromo, setDeletingPromo] = useState<Promotion | null>(null);
     dispatch(fetchPromotionSummary());
   }, [dispatch]);
 
+  const listParams = useMemo(
+    () => ({
+      page: currentPage,
+      page_size: pageSize,
+      search: search.trim() || undefined,
+      discount_type: discountTypeFilter || undefined,
+      is_active: activeFilter === "" ? undefined : activeFilter === "true",
+    }),
+    [currentPage, pageSize, search, discountTypeFilter, activeFilter],
+  );
+
   useEffect(() => {
-    dispatch(
-      fetchPromotions({
-        page: currentPage,
-        page_size: pageSize,
-        search: search.trim() || undefined,
-        discount_type: discountTypeFilter || undefined,
-        is_active: activeFilter === "" ? undefined : activeFilter === "true",
-      })
-    );
-  }, [dispatch, currentPage, pageSize, search, discountTypeFilter, activeFilter]);
+    dispatch(fetchPromotions(listParams));
+  }, [dispatch, listParams]);
+
+  // ── Bulk delete ──
+  const pageIds = useMemo(() => promotions.data.map(promoId), [promotions.data]);
+  const selection = useRowSelection(pageIds, JSON.stringify(listParams));
+  const { deselect } = selection;
+  const pickedPromos = useMemo(
+    () => promotions.data.filter((p) => selection.selected.has(p.id)),
+    [promotions.data, selection.selected],
+  );
+  const pickedActive = pickedPromos.filter((p) => (p as { is_active?: boolean }).is_active).length;
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+
+  const handleBulkFinished = useCallback(
+    (result: BulkResult<Promotion>) => {
+      // Failed rows stay selected for a retry; refresh the list and the summary cards once.
+      deselect(result.succeeded.map(promoId));
+      dispatch(fetchPromotions(listParams));
+      dispatch(fetchPromotionSummary());
+    },
+    [deselect, dispatch, listParams],
+  );
 
 
   useEffect(() => {
@@ -84,7 +120,7 @@ const [deletingPromo, setDeletingPromo] = useState<Promotion | null>(null);
   }, [promotions.loading, promotions.count, pageSize, currentPage, setQuery]);
 
 
-  const promoStats: OverviewItem[] = [
+  const promoStats = useMemo<OverviewItem[]>(() => [
     {
       title: "Total Promos",
       value: summary.data?.total_promos ?? 0,
@@ -110,27 +146,27 @@ const [deletingPromo, setDeletingPromo] = useState<Promotion | null>(null);
         value: `₦${Math.abs(Number(summary.data?.total_discount_given || 0)).toLocaleString()}`,
         icon: <MdPayments color="#336EF5"/>,
     },
-  ];
+  ], [summary.data]);
 
   const handleOpenCreate = () => {
     setEditingPromo(null);
     setModalOpen(true);
   };
 
-  const handleOpenEdit = (promo: Promotion) => {
+  const handleOpenEdit = useCallback((promo: Promotion) => {
     setEditingPromo(promo);
     setModalOpen(true);
-  };
+  }, []);
 
 
-const handleOpenDelete = (promoOrId: Promotion | string) => {
+const handleOpenDelete = useCallback((promoOrId: Promotion | string) => {
     if (typeof promoOrId === "string") {
       const found = promotions.data.find((p) => p.id === promoOrId) || null;
       setDeletingPromo(found || ({ id: promoOrId, name: "" } as Promotion));
     } else {
       setDeletingPromo(promoOrId);
     }
-  };
+  }, [promotions.data]);
 
 const handleConfirmDelete = async () => {
     if (!deletingPromo) return;
@@ -279,16 +315,31 @@ const handleConfirmDelete = async () => {
         </Box>
         </Box>
 
+      {/* Bulk delete for the selected promotions */}
+      <BulkActionBar count={pickedPromos.length} noun="promotion" onClear={selection.clear}>
+        <BulkActionButton
+          label="Delete"
+          tone="danger"
+          icon={<DeleteOutlinedIcon sx={{ fontSize: 16 }} />}
+          eligible={pickedPromos.length}
+          onClick={() => setBulkDeleteOpen(true)}
+        />
+      </BulkActionBar>
+
       {/* Promotions List Table */}
       <PromotionsTable
+        selectedIds={selection.selected}
+        allSelected={selection.allSelected}
+        someSelected={selection.someSelected}
+        onToggleRow={selection.toggle}
+        onTogglePage={selection.setPage}
         promotions={promotions}
         page={currentPage - 1}
         pageSize={pageSize}
         deletingId={deletingId}
-        // Paging replaces the history entry, so Back doesn't step through every page.
         onPageChange={(tablePage) => setQuery({ page: tablePage + 1 }, { replace: true })}
         onPageSizeChange={(size) => setQuery({ page_size: size, page: null }, { replace: true })}
-        onRowClick={(promo) => setViewingPromo(promo)}
+        onRowClick={setViewingPromo}
         onEdit={handleOpenEdit}
         onDelete={handleOpenDelete}
       />
@@ -308,6 +359,28 @@ const handleConfirmDelete = async () => {
         promo={viewingPromo}
         onClose={() => setViewingPromo(null)}
         onEdit={(promo) => handleOpenEdit(promo)}
+      />
+
+      <BulkActionDialog<Promotion>
+        open={bulkDeleteOpen}
+        onClose={() => setBulkDeleteOpen(false)}
+        title="Delete promotions"
+        verb="Delete"
+        runningVerb="Deleting"
+        doneVerb="deleted"
+        tone="danger"
+        noun="promotion"
+        items={pickedPromos}
+        getId={promoId}
+        getLabel={promoLabel}
+        description={`This permanently deletes the promotions below and can't be undone.${
+          pickedActive > 0
+            ? ` ${pickedActive} of them ${pickedActive === 1 ? "is" : "are"} active, so riders can no longer redeem ${pickedActive === 1 ? "it" : "them"}.`
+            : ""
+        }`}
+        confirmPhrase="DELETE"
+        runOne={deletePromotionById}
+        onFinished={handleBulkFinished}
       />
 
       <ConfirmDeleteModal

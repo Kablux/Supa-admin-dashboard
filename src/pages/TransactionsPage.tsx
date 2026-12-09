@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Badge, Box, Button, ListItemIcon, ListItemText, Menu, MenuItem, Tab, Tabs } from "@mui/material";
 import FilterListIcon from "@mui/icons-material/FilterList";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
@@ -28,6 +28,45 @@ import ExportTransactionsModal, {
 import FileDownloadRoundedIcon from "@mui/icons-material/FileDownloadRounded";
 import { ApprovalQueueStatus, Transaction, TransactionFilterState } from "../types/common.types";
 import { QuerySpec, useUrlQueryState, validators } from "../utils/useUrlQueryState";
+import { approveTransactionApi, fetchTransactionDetailsApi, rejectTransactionApi } from "../api/xhr";
+import { useRowSelection } from "../utils/useRowSelection";
+import { BulkItemError, BulkResult } from "../utils/runBulk";
+import BulkActionBar, { BulkActionButton } from "../components/common/BulkActionBar";
+import BulkActionDialog from "../components/common/BulkActionDialog";
+import { formatNaira, formatStatusLabel, isAwaitingApproval } from "../components/transactions/withdrawalConfig";
+import TaskAltRoundedIcon from "@mui/icons-material/TaskAltRounded";
+import toast from "react-hot-toast";
+import HighlightOffRoundedIcon from "@mui/icons-material/HighlightOffRounded";
+
+// ── Bulk decline (withdrawal queue only) ──
+/** One request per withdrawal */
+const declineWithdrawal = (tx: Transaction, reason: string) => rejectTransactionApi(tx.id, reason);
+/** Most withdrawals one approve run may pay out, to cap the damage of a mistaken select-all. */
+const MAX_BULK_APPROVE = 15;
+
+/**
+ * Approve one withdrawal (starts a real Paystack transfer). Re-reads the live status first, so a
+ * withdrawal that was already paid, declined, or approved by another admin, or one whose earlier
+ * attempt timed out but went through, is never paid twice. If the status can't be confirmed, it isn't paid.
+ */
+const approveWithdrawal = async (tx: Transaction) => {
+  const live = (await fetchTransactionDetailsApi(tx.id)) as unknown as { status?: string; data?: { status?: string } };
+  const status = live?.status ?? live?.data?.status;
+  if (!status) throw new BulkItemError("Couldn't confirm it's still awaiting approval, so it wasn't paid.");
+  if (!isAwaitingApproval({ status } as Transaction)) {
+    throw new BulkItemError(`Not paid: it's already ${formatStatusLabel(status).toLowerCase()}.`);
+  }
+  await approveTransactionApi(tx.id);
+};
+
+const txId = (tx: Transaction) => tx.id;
+const txLabel = (tx: Transaction) =>
+  [tx.user_name || tx.user_email || "Unknown user", formatNaira(tx.amount)].join(" · ");
+const DECLINE_REASON = {
+  label: "Reason for declining",
+  placeholder: "e.g. Bank account name doesn't match the driver's name.",
+  helper: "The same reason is sent with every withdrawal listed above.",
+};
 
 const WITHDRAWAL_STATUS_OPTIONS: { value: ApprovalQueueStatus; label: string; title: string; emptyTitle: string; emptyMessage: string }[] = [
   {
@@ -94,7 +133,7 @@ export default function TransactionsPage() {
   const [statusMenuAnchor, setStatusMenuAnchor] = useState<HTMLElement | null>(null);
 
   const isWithdrawalQueue = view === "withdrawals";
-  // The queue only has two states; anything else in ?status falls back to pending.
+
   const withdrawalOption =
     WITHDRAWAL_STATUS_OPTIONS.find((o) => o.value === query.status) ?? WITHDRAWAL_STATUS_OPTIONS[0];
   const withdrawalStatus = withdrawalOption.value;
@@ -118,7 +157,7 @@ export default function TransactionsPage() {
     pendingWithdrawalCount,
   } = useAppSelector((state) => state.transactions);
 
-  // The slice needs the current view/queue to update rows after approve/decline; keep it in step with the URL.
+
   useEffect(() => {
     dispatch(setTransactionsView(view));
     dispatch(setWithdrawalStatus(withdrawalStatus));
@@ -129,6 +168,46 @@ export default function TransactionsPage() {
     if (isWithdrawalQueue) dispatch(fetchPendingApprovals({ ...base, status: withdrawalStatus }));
     else dispatch(fetchTransactions({ ...base, ...filters }));
   }, [dispatch, currentPage, pageSize, search, filters, isWithdrawalQueue, withdrawalStatus]);
+
+  // ── Bulk decline: only rows awaiting approval in the withdrawal queue can be selected ──
+  const canBulkDecline = isWithdrawalQueue && withdrawalStatus === "pending_approval";
+  const awaitingIds = useMemo(
+    () => (canBulkDecline ? transactions.filter(isAwaitingApproval).map(txId) : []),
+    [canBulkDecline, transactions],
+  );
+  const selection = useRowSelection(
+    awaitingIds,
+    [view, withdrawalStatus, search, currentPage, pageSize].join("|"),
+  );
+  const { deselect } = selection;
+  const pickedWithdrawals = useMemo(
+    () => transactions.filter((tx) => selection.selected.has(tx.id)),
+    [transactions, selection.selected],
+  );
+  const pickedTotal = useMemo(
+    () => pickedWithdrawals.reduce((sum, tx) => sum + Math.abs(Number(tx.amount) || 0), 0),
+    [pickedWithdrawals],
+  );
+  const [bulkDeclineOpen, setBulkDeclineOpen] = useState(false);
+  const [bulkApproveOpen, setBulkApproveOpen] = useState(false);
+  const overApproveLimit = pickedWithdrawals.length > MAX_BULK_APPROVE;
+
+  const handleBulkFinished = useCallback(
+    (result: BulkResult<Transaction>) => {
+      // Failed rows stay selected for a retry; refresh the queue and the pending badge once.
+      deselect(result.succeeded.map(txId));
+      dispatch(
+        fetchPendingApprovals({
+          page: currentPage,
+          page_size: pageSize,
+          search: search.trim() || undefined,
+          status: withdrawalStatus,
+        }),
+      );
+      dispatch(fetchPendingWithdrawalCount());
+    },
+    [deselect, dispatch, currentPage, pageSize, search, withdrawalStatus],
+  );
 
   // Export the current view, search and filters (no filters = everything).
   const exportTarget = useMemo<ExportTransactionsTarget>(
@@ -182,6 +261,11 @@ export default function TransactionsPage() {
     setQuery({ ...CLEARED_FILTERS, page: null });
   };
 
+  const handleRangeChange = useCallback(
+    (range: "week" | "month" | "year") => dispatch(setAnalyticsRange(range)),
+    [dispatch],
+  );
+
   const calculatedBalance = Number(totalIncome || 0) - Number(totalExpense || 0);
 
   const activeFiltersCount = Object.values(filters).filter((val) => val !== undefined && val !== "").length;
@@ -200,7 +284,7 @@ export default function TransactionsPage() {
         analytics={analytics}
         analyticsRange={analyticsRange}
         isAnalyticsLoading={isAnalyticsLoading}
-        onRangeChange={(range) => dispatch(setAnalyticsRange(range))}
+        onRangeChange={handleRangeChange}
       />
 
       {/* View tabs */}
@@ -384,6 +468,32 @@ export default function TransactionsPage() {
         </Box>
       </Box>
 
+      {/* Bulk decline for the selected withdrawal requests */}
+      {canBulkDecline && (
+        <BulkActionBar count={pickedWithdrawals.length} noun="withdrawal" onClear={selection.clear}>
+          <BulkActionButton
+            label="Approve"
+            tone="success"
+            icon={<TaskAltRoundedIcon sx={{ fontSize: 16 }} />}
+            eligible={pickedWithdrawals.length}
+            onClick={() => {
+              if (overApproveLimit) {
+                toast.error(`Approve at most ${MAX_BULK_APPROVE} withdrawals at a time.`, { id: "bulk-approve-limit" });
+                return;
+              }
+              setBulkApproveOpen(true);
+            }}
+          />
+          <BulkActionButton
+            label="Decline"
+            tone="danger"
+            icon={<HighlightOffRoundedIcon sx={{ fontSize: 16 }} />}
+            eligible={pickedWithdrawals.length}
+            onClick={() => setBulkDeclineOpen(true)}
+          />
+        </BulkActionBar>
+      )}
+
       {/* Transactions Table */}
       <TransactionsTable
         isLoading={isLoading}
@@ -398,6 +508,58 @@ export default function TransactionsPage() {
         title={isWithdrawalQueue ? withdrawalOption.title : "Transactions"}
         emptyTitle={isWithdrawalQueue ? withdrawalOption.emptyTitle : undefined}
         emptyMessage={isWithdrawalQueue ? withdrawalOption.emptyMessage : undefined}
+        {...(canBulkDecline && {
+          selectedIds: selection.selected,
+          allSelected: selection.allSelected,
+          someSelected: selection.someSelected,
+          onToggleRow: selection.toggle,
+          onTogglePage: selection.setPage,
+        })}
+      />
+
+      <BulkActionDialog<Transaction>
+        open={bulkApproveOpen}
+        onClose={() => setBulkApproveOpen(false)}
+        title="Approve withdrawals"
+        verb="Approve"
+        runningVerb="Paying out"
+        doneVerb="approved"
+        tone="success"
+        noun="withdrawal"
+        items={pickedWithdrawals}
+        getId={txId}
+        getLabel={txLabel}
+        description={
+          <>
+            <Box component="strong" sx={{ color: "var(--text-primary)" }}>
+              {formatNaira(pickedTotal)} to {pickedWithdrawals.length} driver{pickedWithdrawals.length === 1 ? "" : "s"}.
+            </Box>{" "}
+            Each approval starts a real Paystack transfer and can't be undone. They're sent one at a time, and each
+            withdrawal's status is checked again right before it's paid.
+          </>
+        }
+        confirmPhrase="APPROVE"
+        concurrency={1}
+        runOne={approveWithdrawal}
+        onFinished={handleBulkFinished}
+      />
+
+      <BulkActionDialog<Transaction>
+        open={bulkDeclineOpen}
+        onClose={() => setBulkDeclineOpen(false)}
+        title="Decline withdrawals"
+        verb="Decline"
+        runningVerb="Declining"
+        doneVerb="declined"
+        tone="danger"
+        noun="withdrawal"
+        items={pickedWithdrawals}
+        getId={txId}
+        getLabel={txLabel}
+        description={`${formatNaira(pickedTotal)} in total. Each amount plus its fee is returned to the driver's balance, exactly as the Decline button does for one request.`}
+        reason={DECLINE_REASON}
+        runOne={declineWithdrawal}
+        onFinished={handleBulkFinished}
       />
 
       {/* Transaction / withdrawal review */}

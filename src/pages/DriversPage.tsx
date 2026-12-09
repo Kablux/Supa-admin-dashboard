@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Typography, Button } from "@mui/material";
 import PeopleIcon from "@mui/icons-material/People";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
@@ -20,8 +20,115 @@ import { DRIVER_TAB_MAPPING } from "../types/common.types";
 import DriverDetailsModal from "../components/driver/modal/DriverDetailModal";
 import FundWalletModal from "../components/driver/modal/FundWalletModal";
 import toast from "react-hot-toast";
+import TaskAltRoundedIcon from "@mui/icons-material/TaskAltRounded";
+import HighlightOffRoundedIcon from "@mui/icons-material/HighlightOffRounded";
+import PauseCircleOutlineRoundedIcon from "@mui/icons-material/PauseCircleOutlineRounded";
+import PlayCircleOutlineRoundedIcon from "@mui/icons-material/PlayCircleOutlineRounded";
+import { Driver } from "../types/auth";
+import { BulkItemError, BulkResult } from "../utils/runBulk";
+import BulkActionBar, { BulkActionButton, BulkTone } from "../components/common/BulkActionBar";
+import BulkActionDialog, { BulkReasonField } from "../components/common/BulkActionDialog";
+import { getDriverFlags } from "../components/driver/modal/helpers";
 
 type UITabType = keyof typeof DRIVER_TAB_MAPPING;
+type BulkKind = "approve" | "reject" | "suspend" | "unsuspend";
+
+const statusPayload = (d: Driver) => ({
+  kyc_status: d.kyc_status,
+  is_online: d.is_online,
+  rating: d.rating || "N/A",
+  ready_for_dispatch: d.ready_for_dispatch,
+});
+
+const ensureOk = (res: unknown) => {
+  const body = res as { success?: boolean; error?: string; message?: string } | undefined;
+  if (body?.success === false) throw new BulkItemError(body.error || body.message || "Request was not accepted");
+};
+
+interface BulkConfig {
+  eligible: (d: Driver) => boolean;
+  skipReason: string;
+  title: string;
+  verb: string;
+  runningVerb: string;
+  doneVerb: string;
+  tone: BulkTone;
+  icon: React.ReactNode;
+  description: string;
+  reason?: BulkReasonField;
+  runOne: (d: Driver, reason: string) => Promise<void>;
+}
+
+const BULK: Record<BulkKind, BulkConfig> = {
+  approve: {
+    eligible: (d) => getDriverFlags(d).isInReview,
+    skipReason: "aren't in review",
+    title: "Approve KYC",
+    verb: "Approve",
+    runningVerb: "Approving",
+    doneVerb: "approved",
+    tone: "success",
+    icon: <TaskAltRoundedIcon sx={{ fontSize: 16 }} />,
+    description: "Each driver's KYC is approved exactly as the Approve button does for one driver.",
+    runOne: async (d) => ensureOk(await approveDriverKyc(d.id, statusPayload(d))),
+  },
+  reject: {
+    eligible: (d) => getDriverFlags(d).isInReview,
+    skipReason: "aren't in review",
+    title: "Reject KYC",
+    verb: "Reject",
+    runningVerb: "Rejecting",
+    doneVerb: "rejected",
+    tone: "danger",
+    icon: <HighlightOffRoundedIcon sx={{ fontSize: 16 }} />,
+    description: "Each driver's KYC is rejected exactly as the Reject button does for one driver.",
+    reason: {
+      label: "Rejection reason",
+      placeholder: "e.g. Driver's licence photo is blurry. Please upload a clear copy.",
+      helper: "The same reason is sent to every driver listed above.",
+    },
+    runOne: async (d, reason) => ensureOk(await rejectDriverKyc(d.id, reason)),
+  },
+  suspend: {
+    eligible: (d) => {
+      const f = getDriverFlags(d);
+      return f.isActive && !f.isSuspended;
+    },
+    skipReason: "aren't active",
+    title: "Suspend drivers",
+    verb: "Suspend",
+    runningVerb: "Suspending",
+    doneVerb: "suspended",
+    tone: "danger",
+    icon: <PauseCircleOutlineRoundedIcon sx={{ fontSize: 16 }} />,
+    description: "Suspended drivers can't go online or receive ride requests until they're unsuspended.",
+    runOne: async (d) => ensureOk(await suspendDriver(d.id, statusPayload(d))),
+  },
+  unsuspend: {
+    eligible: (d) => getDriverFlags(d).isSuspended,
+    skipReason: "aren't suspended",
+    title: "Unsuspend drivers",
+    verb: "Unsuspend",
+    runningVerb: "Unsuspending",
+    doneVerb: "unsuspended",
+    tone: "neutral",
+    icon: <PlayCircleOutlineRoundedIcon sx={{ fontSize: 16 }} />,
+    description: "Each driver is unsuspended exactly as the Unsuspend button does for one driver.",
+    runOne: async (d) =>
+      ensureOk(
+        await unsuspendDriver(d.id, {
+          kyc_status: d.kyc_status,
+          rating: d.rating || "N/A",
+          ready_for_dispatch: d.ready_for_dispatch,
+          in_ride_status: (d as any).in_ride_status ?? false,
+        }),
+      ),
+  },
+};
+
+const BULK_KINDS = Object.keys(BULK) as BulkKind[];
+const driverId = (d: Driver) => d.id;
+const driverLabel = (d: Driver) => [d.full_name, d.email].filter(Boolean).join(" · ");
 
 /** Drawer filters, named exactly as the API's query params. */
 const FILTER_KEYS = [
@@ -42,7 +149,6 @@ type DriverQueryKey = "kyc_status" | "search" | "page" | "page_size" | (typeof F
  * Everything that defines the current view lives in the URL
  */
 const DRIVER_QUERY_SPEC: QuerySpec<DriverQueryKey> = {
-  // The status tabs, under the API's field name: ?kyc_status=IN_REVIEW
   kyc_status: { values: tabMappingValues(DRIVER_TAB_MAPPING) },
   search: { validate: validators.text(100) },
   page: { default: "1", validate: validators.positiveInt },
@@ -222,15 +328,61 @@ export default function DriversPage() {
   };
 
   // ── Row Selection & Funding Handlers ──
-  const handleSelectDriver = (driverId: string) => {
+  const handleSelectDriver = useCallback((driverId: string) => {
     setSelectedDriverIds((prev) =>
       prev.includes(driverId) ? prev.filter((id) => id !== driverId) : [...prev, driverId]
     );
-  };
+  }, []);
 
   const handleSelectAll = (driverIdsOnPage: string[]) => {
     setSelectedDriverIds(driverIdsOnPage);
   };
+
+  // Selection survives paging (for Fund Wallets), so remember every selected driver we've seen,
+  // letting a bulk action reach rows selected on other pages.
+  const seenDrivers = useRef(new Map<string, Driver>());
+  const pickedDrivers = useMemo(() => {
+    const cache = seenDrivers.current;
+    for (const d of driversList as Driver[]) cache.set(d.id, d);
+    // Keep only drivers that are selected or on screen, so the cache doesn't grow all session.
+    const keep = new Set(selectedDriverIds);
+    for (const d of driversList as Driver[]) keep.add(d.id);
+    for (const id of cache.keys()) if (!keep.has(id)) cache.delete(id);
+    return selectedDriverIds
+      .map((id) => seenDrivers.current.get(id))
+      .filter((d): d is Driver => !!d);
+  }, [driversList, selectedDriverIds]);
+
+  const bulkEligible = useMemo(
+    () =>
+      Object.fromEntries(BULK_KINDS.map((k) => [k, pickedDrivers.filter(BULK[k].eligible)])) as Record<
+        BulkKind,
+        Driver[]
+      >,
+    [pickedDrivers],
+  );
+
+  const [bulkKind, setBulkKind] = useState<BulkKind | null>(null);
+  // Keep the last config while the dialog animates closed.
+  const lastBulkKind = useRef<BulkKind>("approve");
+  if (bulkKind) lastBulkKind.current = bulkKind;
+  const bulk = BULK[lastBulkKind.current];
+  const bulkItems = bulkEligible[lastBulkKind.current];
+  const bulkSkipped = pickedDrivers.length - bulkItems.length;
+
+  const handleBulkFinished = useCallback(
+    (result: BulkResult<Driver>) => {
+      // Failed rows stay selected for a retry; refresh the list and the summary cards once.
+      if (result.succeeded.length) {
+        const done = new Set(result.succeeded.map(driverId));
+        setSelectedDriverIds((prev) => prev.filter((id) => !done.has(id)));
+      }
+      refetchDrivers();
+      dispatch(getDashboardStats());
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dispatch, currentPage, pageSize, activeTab, searchQuery, filterKey],
+  );
 
   const handleOpenFundModal = (driverIds: string[], name?: string) => {
     if (driverIds.length === 0) {
@@ -244,13 +396,13 @@ export default function DriversPage() {
     setFundWalletModalOpen(true);
   };
 
-  const driverStats: OverviewItem[] = [
+  const driverStats = useMemo<OverviewItem[]>(() => [
     { title: "Total Drivers", value: driversummary?.total, icon: <PeopleIcon /> },
     { title: "Active Drivers", value: driversummary?.online, icon: <CheckCircleIcon color="success" /> },
     { title: "Pending Drivers", value: driversummary?.not_started_kyc, icon: <VisibilityIcon color="secondary" /> },
     { title: "Drivers In Review", value: driversummary?.pending_kyc, icon: <FaListCheck color="#4A90E2" /> },
     { title: "Suspended Drivers", value: driversummary?.suspended, icon: <BlockIcon color="error" /> },
-  ];
+  ], [driversummary]);
 
   const hasSelection = selectedDriverIds.length > 0;
 
@@ -366,6 +518,20 @@ export default function DriversPage() {
         </Box>
       </Box>
 
+      {/* Bulk actions for the selected drivers */}
+      <BulkActionBar count={selectedDriverIds.length} noun="driver" onClear={() => setSelectedDriverIds([])}>
+        {BULK_KINDS.map((kind) => (
+          <BulkActionButton
+            key={kind}
+            label={BULK[kind].verb}
+            tone={BULK[kind].tone}
+            icon={BULK[kind].icon}
+            eligible={bulkEligible[kind].length}
+            onClick={() => setBulkKind(kind)}
+          />
+        ))}
+      </BulkActionBar>
+
       {/* Drivers Table */}
       <DriversTable
         isLoading={isLoading}
@@ -375,10 +541,31 @@ export default function DriversPage() {
         pageSize={pageSize}
         onPageChange={handleChangePage}
         onPageSizeChange={handlePageSizeChange}
-        onViewDriver={(id) => setSelectedDriverId(id)}
+        onViewDriver={setSelectedDriverId}
         selectedDriverIds={selectedDriverIds}
         onSelectDriver={handleSelectDriver}
         onSelectAll={handleSelectAll}
+      />
+
+      <BulkActionDialog<Driver>
+        open={!!bulkKind}
+        onClose={() => setBulkKind(null)}
+        title={bulk.title}
+        verb={bulk.verb}
+        runningVerb={bulk.runningVerb}
+        doneVerb={bulk.doneVerb}
+        tone={bulk.tone}
+        noun="driver"
+        items={bulkItems}
+        getId={driverId}
+        getLabel={driverLabel}
+        description={bulk.description}
+        reason={bulk.reason}
+        skippedNote={
+          bulkSkipped > 0 ? `${bulkSkipped} of the selected drivers ${bulk.skipReason} and will be skipped.` : undefined
+        }
+        runOne={bulk.runOne}
+        onFinished={handleBulkFinished}
       />
 
       {/* Details modal */}

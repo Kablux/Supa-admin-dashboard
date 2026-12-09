@@ -1,4 +1,4 @@
-import React from "react";
+import React, { memo } from "react";
 import {
   Table,
   TableBody,
@@ -10,14 +10,15 @@ import {
   CircularProgress,
   Typography,
   Box,
+  Checkbox,
 } from "@mui/material";
 
 import KycStatusChip from "./KycStatusChip";
-import { Rider } from "../../types/common.types";
+import { CourierRider } from "../../types/common.types";
 
 interface RidersTableProps {
   riders: {
-    data: Rider[];
+    data: CourierRider[];
     count: number;
     loading: boolean;
   };
@@ -25,8 +26,19 @@ interface RidersTableProps {
   pageSize: number;
   onPageChange: (page: number) => void;
   onPageSizeChange: (pageSize: number) => void;
-  onRowClick: (rider: Rider) => void;
+  onRowClick: (rider: CourierRider) => void;
+  /** Row selection for bulk actions; the checkbox column only shows when these are passed. */
+  selectedIds?: ReadonlySet<string>;
+  allSelected?: boolean;
+  someSelected?: boolean;
+  onToggleRow?: (id: string) => void;
+  onTogglePage?: (checked: boolean) => void;
 }
+
+const checkboxSx = {
+  color: "var(--text-secondary)",
+  "&.Mui-checked, &.MuiCheckbox-indeterminate": { color: "var(--accent-gold)" },
+} as const;
 
 const headerCellSx = {
   fontSize: 12,
@@ -47,6 +59,95 @@ const bodyCellSx = {
   px: 2,
 } as const;
 
+interface RiderRowProps {
+  rider: CourierRider;
+  selectable: boolean;
+  selected: boolean;
+  onRowClick: (rider: CourierRider) => void;
+  onToggleRow?: (id: string) => void;
+}
+
+/** Memoized: toggling one row's checkbox re-renders only that row (callbacks from the page are stable). */
+const RiderRow = memo(function RiderRow({ rider, selectable, selected, onRowClick, onToggleRow }: RiderRowProps) {
+  return (
+    <TableRow
+      onClick={() => onRowClick(rider)}
+      selected={selected}
+      sx={{
+        cursor: "pointer",
+        transition: "background-color 0.15s ease",
+        "&:hover": { backgroundColor: "rgba(255, 255, 255, 0.025)" },
+        "&.Mui-selected, &.Mui-selected:hover": { backgroundColor: "rgba(254,185,20,0.06)" },
+        "&:last-child td, &:last-child th": { borderBottom: 0 },
+      }}
+    >
+      {selectable && (
+        // Clicking the checkbox selects; it must not also open the details modal.
+        <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()} sx={{ ...bodyCellSx, py: 0.5, px: 1 }}>
+          <Checkbox
+            size="small"
+            checked={selected}
+            onChange={() => onToggleRow?.(rider.id)}
+            slotProps={{ input: { "aria-label": `Select ${rider.first_name} ${rider.last_name}` } }}
+            sx={checkboxSx}
+          />
+        </TableCell>
+      )}
+
+      {/* Name & Contact */}
+      <TableCell sx={bodyCellSx}>
+        <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: "var(--text-primary, #FFF)", lineHeight: 1.3 }}>
+          {rider.first_name} {rider.last_name}
+        </Typography>
+        <Typography sx={{ fontSize: 11.5, color: "var(--text-muted, #8A92A6)", mt: 0.25, display: "block" }}>
+          {rider.email}
+        </Typography>
+      </TableCell>
+
+      {/* Phone */}
+      <TableCell sx={bodyCellSx}>
+        <Typography sx={{ fontSize: 12, color: "var(--text-secondary, #C1C7D0)" }}>
+          {rider.phone_number || "N/A"}
+        </Typography>
+      </TableCell>
+
+      {/* Location */}
+      <TableCell sx={bodyCellSx}>
+        <Typography sx={{ fontSize: 12, color: "var(--text-secondary, #C1C7D0)" }}>{rider.city || "N/A"}</Typography>
+      </TableCell>
+
+      {/* Vehicle Info */}
+      <TableCell sx={bodyCellSx}>
+        <Typography sx={{ fontSize: 12, fontWeight: 500, color: "var(--text-primary, #FFF)", textTransform: "capitalize" }}>
+          {rider.vehicle_type ? rider.vehicle_type.toLowerCase() : "—"}
+        </Typography>
+        <Typography sx={{ fontSize: 11.5, color: "var(--text-muted, #8A92A6)", mt: 0.25 }}>
+          {rider.vehicle_registration_number || "No plate number"}
+        </Typography>
+      </TableCell>
+
+      {/* KYC Status */}
+      <TableCell sx={bodyCellSx}>
+        <KycStatusChip status={rider.kyc_status} />
+      </TableCell>
+
+      {/* Rating */}
+      <TableCell sx={bodyCellSx}>
+        <Typography sx={{ fontSize: 12, fontWeight: 500 }}>
+          {rider.rating ? `⭐ ${rider.rating.toFixed(1)}` : "N/A"}
+        </Typography>
+      </TableCell>
+
+      {/* Date Joined */}
+      <TableCell sx={bodyCellSx}>
+        <Typography sx={{ fontSize: 12, color: "var(--text-secondary, #C1C7D0)" }}>
+          {rider.date_joined ? new Date(rider.date_joined).toLocaleDateString() : "N/A"}
+        </Typography>
+      </TableCell>
+    </TableRow>
+  );
+});
+
 const RidersTable: React.FC<RidersTableProps> = ({
   riders,
   page,
@@ -54,7 +155,15 @@ const RidersTable: React.FC<RidersTableProps> = ({
   onPageChange,
   onPageSizeChange,
   onRowClick,
+  selectedIds,
+  allSelected = false,
+  someSelected = false,
+  onToggleRow,
+  onTogglePage,
 }) => {
+  const selectable = Boolean(selectedIds && onToggleRow);
+  const columnCount = selectable ? 8 : 7;
+
   return (
     <TableContainer
       sx={{
@@ -84,6 +193,19 @@ const RidersTable: React.FC<RidersTableProps> = ({
       >
         <TableHead>
           <TableRow>
+            {selectable && (
+              <TableCell padding="checkbox" sx={{ ...headerCellSx, py: 0.5, px: 1 }}>
+                <Checkbox
+                  size="small"
+                  checked={allSelected}
+                  indeterminate={someSelected}
+                  disabled={riders.loading || riders.data.length === 0}
+                  onChange={(e) => onTogglePage?.(e.target.checked)}
+                  slotProps={{ input: { "aria-label": "Select all riders on this page" } }}
+                  sx={checkboxSx}
+                />
+              </TableCell>
+            )}
             <TableCell sx={headerCellSx}>Name &amp; Contact</TableCell>
             <TableCell sx={headerCellSx}>Phone No</TableCell>
             <TableCell sx={headerCellSx}>Location</TableCell>
@@ -97,7 +219,7 @@ const RidersTable: React.FC<RidersTableProps> = ({
         <TableBody>
           {riders.loading ? (
             <TableRow>
-              <TableCell colSpan={7} align="center" sx={bodyCellSx}>
+              <TableCell colSpan={columnCount} align="center" sx={bodyCellSx}>
                 <Box sx={{ py: 4 }}>
                   <CircularProgress size={28} sx={{ color: "var(--accent-gold, #FEB914)" }} />
                 </Box>
@@ -105,7 +227,7 @@ const RidersTable: React.FC<RidersTableProps> = ({
             </TableRow>
           ) : riders.data.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={7} align="center" sx={bodyCellSx}>
+              <TableCell colSpan={columnCount} align="center" sx={bodyCellSx}>
                 <Typography sx={{ py: 4, color: "var(--text-secondary, #8A92A6)", fontSize: 14 }}>
                   No riders found matching query.
                 </Typography>
@@ -113,96 +235,14 @@ const RidersTable: React.FC<RidersTableProps> = ({
             </TableRow>
           ) : (
             riders.data.map((rider) => (
-              <TableRow
+              <RiderRow
                 key={rider.id}
-                onClick={() => onRowClick(rider)}
-                sx={{
-                  cursor: "pointer",
-                  transition: "background-color 0.15s ease",
-                  "&:hover": { backgroundColor: "rgba(255, 255, 255, 0.025)" },
-                  "&:last-child td, &:last-child th": { borderBottom: 0 },
-                }}
-              >
-                {/* Name & Contact */}
-                <TableCell sx={bodyCellSx}>
-                  <Typography
-                    sx={{
-                      fontSize: 12.5,
-                      fontWeight: 600,
-                      color: "var(--text-primary, #FFF)",
-                      lineHeight: 1.3,
-                    }}
-                  >
-                    {rider.first_name} {rider.last_name}
-                  </Typography>
-                  <Typography
-                    sx={{
-                      fontSize: 11.5,
-                      color: "var(--text-muted, #8A92A6)",
-                      mt: 0.25,
-                      display: "block",
-                    }}
-                  >
-                    {rider.email}
-                  </Typography>
-                </TableCell>
-
-                {/* Phone */}
-                <TableCell sx={bodyCellSx}>
-                  <Typography sx={{ fontSize: 12, color: "var(--text-secondary, #C1C7D0)" }}>
-                    {rider.phone_number || "N/A"}
-                  </Typography>
-                </TableCell>
-
-                {/* Location */}
-                <TableCell sx={bodyCellSx}>
-                  <Typography sx={{ fontSize: 12, color: "var(--text-secondary, #C1C7D0)" }}>
-                    {rider.city || "N/A"}
-                  </Typography>
-                </TableCell>
-
-                {/* Vehicle Info */}
-                <TableCell sx={bodyCellSx}>
-                  <Typography
-                    sx={{
-                      fontSize: 12,
-                      fontWeight: 500,
-                      color: "var(--text-primary, #FFF)",
-                      textTransform: "capitalize",
-                    }}
-                  >
-                    {rider.vehicle_type ? rider.vehicle_type.toLowerCase() : "—"}
-                  </Typography>
-                  <Typography
-                    sx={{
-                      fontSize: 11.5,
-                      color: "var(--text-muted, #8A92A6)",
-                      mt: 0.25,
-                    }}
-                  >
-                    {rider.vehicle_registration_number || "No plate number"}
-                  </Typography>
-                </TableCell>
-
-                {/* KYC Status */}
-                <TableCell sx={bodyCellSx}>
-                  <KycStatusChip status={rider.kyc_status} />
-                </TableCell>
-
-                {/* Rating */}
-                <TableCell sx={bodyCellSx}>
-                  <Typography sx={{ fontSize: 12, fontWeight: 500 }}>
-                    {rider.rating ? `⭐ ${rider.rating.toFixed(1)}` : "N/A"}
-                  </Typography>
-                </TableCell>
-
-                {/* Date Joined */}
-                <TableCell sx={bodyCellSx}>
-                  <Typography sx={{ fontSize: 12, color: "var(--text-secondary, #C1C7D0)" }}>
-                    {rider.date_joined ? new Date(rider.date_joined).toLocaleDateString() : "N/A"}
-                  </Typography>
-                </TableCell>
-              </TableRow>
+                rider={rider}
+                selectable={selectable}
+                selected={selectedIds?.has(rider.id) ?? false}
+                onRowClick={onRowClick}
+                onToggleRow={onToggleRow}
+              />
             ))
           )}
         </TableBody>
