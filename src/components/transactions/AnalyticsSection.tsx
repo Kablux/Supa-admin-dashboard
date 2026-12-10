@@ -10,7 +10,7 @@ interface TransactionAnalyticsSectionProps {
   onRangeChange: (range: "week" | "month" | "year") => void;
 }
 
-export default function TransactionAnalyticsSection({
+function TransactionAnalyticsSection({
   analytics,
   analyticsRange,
   isAnalyticsLoading,
@@ -63,3 +63,6 @@ export default function TransactionAnalyticsSection({
     </Box>
   );
 }
+
+/** Memoized: a row checkbox on the parent page shouldn't re-render this. */
+export default React.memo(TransactionAnalyticsSection);

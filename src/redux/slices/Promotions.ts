@@ -9,6 +9,8 @@ interface PromotionsState {
     count: number;
     loading: boolean;
     error: string | null;
+    /** requestId of the newest list fetch; older responses that arrive late are ignored. */
+    latestRequestId: string | null;
   };
   summary: {
     data: PromotionSummary | null;
@@ -29,6 +31,7 @@ const initialState: PromotionsState = {
     count: 0,
     loading: false,
     error: null,
+    latestRequestId: null,
   },
   summary: {
     data: null,
@@ -50,16 +53,19 @@ const promotionsSlice = createSlice({
   extraReducers: (builder) => {
     // Fetch List
     builder
-      .addCase(fetchPromotions.pending, (state) => {
+      .addCase(fetchPromotions.pending, (state, action) => {
+        state.list.latestRequestId = action.meta.requestId;
         state.list.loading = true;
         state.list.error = null;
       })
       .addCase(fetchPromotions.fulfilled, (state, action) => {
+        if (action.meta.requestId !== state.list.latestRequestId) return;
         state.list.loading = false;
         state.list.data = action.payload.results || [];
         state.list.count = action.payload.count || 0;
       })
       .addCase(fetchPromotions.rejected, (state, action) => {
+        if (action.meta.requestId !== state.list.latestRequestId) return;
         state.list.loading = false;
         state.list.error = action.payload as string;
       });

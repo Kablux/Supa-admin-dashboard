@@ -1,19 +1,15 @@
-import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
-import type { PayloadAction } from '@reduxjs/toolkit';
+import { createSlice } from '@reduxjs/toolkit';
 import { loadBanners, addBanner, editBanner, removeBanner, toggleBannerActive } from '../../api/xhrHelper';
-import { BannersState, BannerAudience } from '../../types/common.types';
+import { BannersState } from '../../types/common.types';
 
 // ── Initial state ─────────────────────────────────────────────────────────────
+// Page, page size, search and filters live in the URL (see BannerPage).
 
 const initialState: BannersState = {
-  list:           [],
-  count:          0,
-  currentPage:    1,
-  pageSize:       10,
-  search:         '',
-  audienceFilter: '',
-  activeFilter:   '',
-  listStatus:     'idle',
+  list:            [],
+  count:           0,
+  latestRequestId: null,
+  listStatus:      'idle',
   mutateStatus:   'idle',
   error:          null,
   mutateError:    null,
@@ -27,25 +23,6 @@ const bannersSlice = createSlice({
   name: 'banners',
   initialState,
   reducers: {
-    setSearch(state, action: PayloadAction<string>) {
-      state.search      = action.payload;
-      state.currentPage = 1;
-    },
-    setAudienceFilter(state, action: PayloadAction<BannerAudience | ''>) {
-      state.audienceFilter = action.payload;
-      state.currentPage    = 1;
-    },
-    setActiveFilter(state, action: PayloadAction<boolean | ''>) {
-      state.activeFilter = action.payload;
-      state.currentPage  = 1;
-    },
-    setPage(state, action: PayloadAction<number>) {
-      state.currentPage = action.payload;
-    },
-    setPageSize(state, action: PayloadAction<number>) {
-      state.pageSize = action.payload;
-      state.currentPage = 1; // Reset to first page when changing size
-    },
     clearMutateError(state) {
       state.mutateError  = null;
       state.mutateStatus = 'idle';
@@ -54,16 +31,19 @@ const bannersSlice = createSlice({
   extraReducers: (builder) => {
     builder
       // ── Load list ──
-      .addCase(loadBanners.pending, (state) => {
-        state.listStatus = 'loading';
-        state.error      = null;
+      .addCase(loadBanners.pending, (state, action) => {
+        state.listStatus      = 'loading';
+        state.error           = null;
+        state.latestRequestId = action.meta.requestId;
       })
       .addCase(loadBanners.fulfilled, (state, action) => {
+        if (action.meta.requestId !== state.latestRequestId) return;
         state.listStatus = 'succeeded';
         state.list       = action.payload.list;
         state.count      = action.payload.count;
       })
       .addCase(loadBanners.rejected, (state, action) => {
+        if (action.meta.requestId !== state.latestRequestId) return;
         state.listStatus = 'failed';
         state.error      = action.payload ?? 'Failed to load banners.';
       })
@@ -121,8 +101,6 @@ const bannersSlice = createSlice({
   },
 });
 
-export const {
-  setSearch, setAudienceFilter, setActiveFilter, setPage,setPageSize, clearMutateError,
-} = bannersSlice.actions;
+export const { clearMutateError } = bannersSlice.actions;
 
 export default bannersSlice.reducer;

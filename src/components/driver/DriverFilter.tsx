@@ -212,7 +212,7 @@ export default function DriverFilters({ value, onChange }: DriverFiltersProps) {
                   onChange={handleChange("type")}
                   MenuProps={menuProps}
                 >
-                  <MenuItem value="All">
+                  <MenuItem value="">
                     <em>All</em>
                   </MenuItem>
                   <MenuItem value="standard">Standard</MenuItem>
@@ -228,7 +228,7 @@ export default function DriverFilters({ value, onChange }: DriverFiltersProps) {
                   onChange={handleChange("is_online")}
                   MenuProps={menuProps}
                 >
-                  <MenuItem value="All">
+                  <MenuItem value="">
                     <em>All</em>
                   </MenuItem>
                   <MenuItem value="true">Online</MenuItem>

@@ -1,4 +1,4 @@
-import { RiderPeriod, RiderActivitySegment } from "../../../types/auth";
+import { RiderPeriod, RiderActivitySegment, RiderStatus } from "../../../types/auth";
 
 
 export const PERIOD_OPTIONS: { value: RiderPeriod | ""; label: string }[] = [
@@ -23,12 +23,13 @@ export const FCM_OPTIONS: { value: "" | "true" | "false"; label: string }[] = [
   { value: "false", label: "No FCM (No)" },
 ];
 
-export const STATUS_OPTIONS: { value: string; label: string }[] = [
+/** Must match the API's rider account statuses (RiderStatus), which the Riders page tabs also use. */
+export const STATUS_OPTIONS: { value: RiderStatus; label: string }[] = [
   { value: "", label: "All statuses" },
   { value: "active", label: "Active" },
-  { value: "inactive", label: "Inactive" },
+  { value: "pending_verification", label: "Pending verification" },
   { value: "suspended", label: "Suspended" },
-  { value: "pending", label: "Pending" },
+  { value: "deleted", label: "Deleted" },
 ];
 
 export const ORDERING_OPTIONS: { value: string; label: string }[] = [

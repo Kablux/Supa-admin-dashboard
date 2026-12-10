@@ -8,6 +8,7 @@ const initialState: ReferralState = {
   totalCount: 0,
   loading: false,
   error: null,
+  latestListRequestId: null,
 };
 
 const referralSlice = createSlice({
@@ -24,16 +25,19 @@ const referralSlice = createSlice({
   extraReducers: (builder) => {
     // --- FETCH REFERRALS LIST ---
     builder
-      .addCase(fetchReferrals.pending, (state) => {
+      .addCase(fetchReferrals.pending, (state, action) => {
+        state.latestListRequestId = action.meta.requestId;
         state.loading = true;
         state.error = null;
       })
       .addCase(fetchReferrals.fulfilled, (state, action) => {
+        if (action.meta.requestId !== state.latestListRequestId) return;
         state.loading = false;
         state.referrals = action.payload.results;
         state.totalCount = action.payload.count;
       })
       .addCase(fetchReferrals.rejected, (state, action) => {
+        if (action.meta.requestId !== state.latestListRequestId) return;
         state.loading = false;
         state.error = action.payload as string;
       });

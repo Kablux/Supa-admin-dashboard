@@ -55,7 +55,7 @@ import {
   updatePromotionXHR,
   uploadFiles,
 } from "./xhr";
-import { AdminRole, Banner, BannerPayload, BannersState,  CreatePromotionPayload, FetchPendingApprovalParams, FetchPromotionsParams, FetchReferralsParams, FetchRidersParams, FetchTransactionsParams, FetchUsersParams, PaginatedReferralResponse, Promotion, Referral, ReferralQueryParams, RideRequestQueryParams, SosState, UnsuspendRiderResponse, UploadFile } from "../types/common.types";
+import { AdminRole, Banner, BannerPayload, BannersQueryParams, CreatePromotionPayload, FetchPendingApprovalParams, FetchPromotionsParams, FetchReferralsParams, FetchRidersParams, FetchTransactionsParams, FetchUsersParams, PaginatedReferralResponse, Promotion, Referral, ReferralQueryParams, RideRequestQueryParams, FetchSosParams, UnsuspendRiderResponse, UploadFile } from "../types/common.types";
 import { setCorporateData, setLoading } from "../redux/slices/corporate";
 import { AppDispatch } from "../redux/store";
 import { setFleetData } from "../redux/slices/Fleet";
@@ -387,19 +387,11 @@ export const uploadBannerImages = createAsyncThunk<
 
 export const loadBanners = createAsyncThunk<
   { list: Banner[]; count: number },
-  void,
-  { state: { banners: BannersState }; rejectValue: string }
->('banners/loadBanners', async (_, { getState, rejectWithValue }) => {
-  const { currentPage, pageSize, search, audienceFilter, activeFilter } =
-    getState().banners;
+  BannersQueryParams,
+  { rejectValue: string }
+>('banners/loadBanners', async (params, { rejectWithValue }) => {
   try {
-    const data = await fetchBanners({
-      page:      currentPage,
-      page_size: pageSize,
-      search:    search || undefined,
-      audience:  audienceFilter || undefined,
-      is_active: activeFilter === '' ? undefined : activeFilter,
-    });
+    const data = await fetchBanners(params);
     return { list: data.results, count: data.count };
   } catch (err:any) {
     return rejectWithValue( err.response?.data?.message || "Failed to fetch banner.");
@@ -527,30 +519,9 @@ export const unsuspendCourierRider = createAsyncThunk<
 ///SOS THUNK
 export const loadSosIncidents = createAsyncThunk(
   "sos/loadIncidents",
-  async (_, { getState, rejectWithValue }) => {
-    const state = getState() as { sos: SosState };
-    const {
-      currentPage,
-      pageSize,
-      search,
-      statusFilter,
-      rideFilter,
-      triggeredByFilter,
-      createdAtAfter,
-      createdAtBefore,
-    } = state.sos;
-
+  async (params: FetchSosParams, { rejectWithValue }) => {
     try {
-      const data = await fetchSosIncidentsApi({
-        page: currentPage,
-        page_size: pageSize,
-        search: search || undefined,
-        status: statusFilter || undefined,
-        ride: rideFilter || undefined,
-        triggered_by: triggeredByFilter || undefined,
-        created_at_after: createdAtAfter ? new Date(createdAtAfter).toISOString() : undefined,
-        created_at_before: createdAtBefore ? new Date(createdAtBefore).toISOString() : undefined,
-      });
+      const data = await fetchSosIncidentsApi(params);
       return data;
     } catch (err: any) {
       return rejectWithValue(err.response?.data?.message || "Failed to fetch SOS incidents");

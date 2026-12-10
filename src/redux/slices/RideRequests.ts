@@ -1,35 +1,33 @@
-import { createSlice, PayloadAction } from "@reduxjs/toolkit";
+import { createSlice } from "@reduxjs/toolkit";
 import { fetchRideRequests, fetchRideRequestDetails } from "../../api/xhrHelper";
 import { RideRequestDetail, RideRequestList } from "../../types/common.types";
 
-
+// Page, search and filters live in the URL; this slice only holds the fetched data.
 interface RideRequestsState {
   items: RideRequestList[];
   totalCount: number;
-  currentPage: number;
   isLoading: boolean;
   selectedRequest: RideRequestDetail | null;
   isDetailLoading: boolean;
   error: string | null;
+  /** Only the newest list request may write results, so a slow older response can't overwrite a newer view. */
+  latestRequestId: string | null;
 }
 
 const initialState: RideRequestsState = {
   items: [],
   totalCount: 0,
-  currentPage: 1,
   isLoading: false,
   selectedRequest: null,
   isDetailLoading: false,
   error: null,
+  latestRequestId: null,
 };
 
 const rideRequestsSlice = createSlice({
   name: "rideRequests",
   initialState,
   reducers: {
-    setCurrentPage: (state, action: PayloadAction<number>) => {
-      state.currentPage = action.payload;
-    },
     clearSelectedRequest: (state) => {
       state.selectedRequest = null;
     },
@@ -37,16 +35,19 @@ const rideRequestsSlice = createSlice({
   extraReducers: (builder) => {
     // Fetch all Ride Requests
     builder
-      .addCase(fetchRideRequests.pending, (state) => {
+      .addCase(fetchRideRequests.pending, (state, action) => {
         state.isLoading = true;
         state.error = null;
+        state.latestRequestId = action.meta.requestId;
       })
       .addCase(fetchRideRequests.fulfilled, (state, action) => {
+        if (action.meta.requestId !== state.latestRequestId) return;
         state.isLoading = false;
         state.items = action.payload.results;
         state.totalCount = action.payload.count;
       })
       .addCase(fetchRideRequests.rejected, (state, action) => {
+        if (action.meta.requestId !== state.latestRequestId) return;
         state.isLoading = false;
         state.error = action.payload as string;
       });
@@ -68,5 +69,5 @@ const rideRequestsSlice = createSlice({
   },
 });
 
-export const { setCurrentPage, clearSelectedRequest } = rideRequestsSlice.actions;
+export const { clearSelectedRequest } = rideRequestsSlice.actions;
 export default rideRequestsSlice.reducer;

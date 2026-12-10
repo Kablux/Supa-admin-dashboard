@@ -10,7 +10,7 @@ interface TransactionSummaryCardsProps {
   calculatedBalance: number;
 }
 
-export default function TransactionSummaryCards({
+function TransactionSummaryCards({
   totalIncome,
   totalExpense,
   calculatedBalance,
@@ -159,3 +159,6 @@ export default function TransactionSummaryCards({
     </Box>
   );
 }
+
+/** Memoized: a row checkbox on the parent page shouldn't re-render this. */
+export default React.memo(TransactionSummaryCards);

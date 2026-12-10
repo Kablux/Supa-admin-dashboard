@@ -782,6 +782,8 @@ export interface ReferralState {
   totalCount: number;
   loading: boolean;
   error: string | null;
+  /** requestId of the newest list fetch; older responses that arrive late are ignored. */
+  latestListRequestId: string | null;
 }
 
 export interface DriverLocation {
@@ -908,14 +910,12 @@ export interface BannersQueryParams {
 
 export type BannersRequestStatus = 'idle' | 'loading' | 'succeeded' | 'failed';
 
+// Page, page size, search and filters live in the URL (see BannerPage), not here.
 export interface BannersState {
   list: Banner[];
   count: number;
-  currentPage: number;
-  pageSize: number;
-  search: string;
-  audienceFilter: BannerAudience | '';
-  activeFilter: boolean | '';
+  /** requestId of the newest list fetch; older responses that arrive late are ignored. */
+  latestRequestId: string | null;
   listStatus: BannersRequestStatus;
   mutateStatus: BannersRequestStatus;
   error: string | null;
@@ -1090,19 +1090,14 @@ export interface FetchSosParams {
   ordering?: string;
 }
 
+// Page, page size, search and filters live in the URL (see SOSPage), not here.
 export interface SosState {
   items: SosIncident[];
   count: number;
-  currentPage: number;
-  pageSize: number;
-  search: string;
-  statusFilter: string;
-  rideFilter: string;
-  triggeredByFilter: string;
-  createdAtAfter: string;
-  createdAtBefore: string;
   status: "idle" | "loading" | "succeeded" | "failed";
   error: string | null;
+  /** requestId of the newest fetch; older responses that arrive late are ignored. */
+  latestRequestId: string | null;
 }
 
 
