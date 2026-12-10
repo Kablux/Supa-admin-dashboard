@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Dialog,
   Box,
@@ -15,6 +15,8 @@ import { Ride } from "../../types/auth";
 import { getTripById } from "../../api/xhr"; // Import the new function
 import { MdCancel, MdOutlineAirlineSeatReclineExtra } from "react-icons/md";
 import KycStatusChip from "../driver/ChipBadge";
+import LiveTrailSection from "./trail/LiveTrailSection";
+import { TRAIL_STATUSES } from "./trail/useMovementTrail";
 
 const infoBoxStyle = {
   display: "flex",
@@ -51,6 +53,16 @@ export default function TripDetailsModal({
       setTripData(null);
     }
   }, [isOpen, tripId]);
+
+  // The trail endpoint says the ride has ended: refresh the trip so its status (and this section) update.
+  const handleRideEnded = useCallback(() => {
+    if (!tripId) return;
+    getTripById(tripId)
+      .then(setTripData)
+      .catch((err) => console.error("Failed to refresh trip details", err));
+  }, [tripId]);
+
+  const showTrail = !!tripData && TRAIL_STATUSES.has(tripData.status);
 
 
   return (
@@ -177,6 +189,9 @@ export default function TripDetailsModal({
               </Box>
             </Box>
           </Box>
+
+          {/* Live driver trail, only while the ride is in progress */}
+          {showTrail && tripData && <LiveTrailSection rideId={tripData.id} onRideEnded={handleRideEnded} />}
 
           <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 2 }}>
             <Box sx={infoBoxStyle}>

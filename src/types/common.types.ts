@@ -106,6 +106,17 @@ export interface LiveTripsSummary {
   cancelled: number;
 }
 
+export interface TrailPoint {
+  lat: number;
+  lng: number;
+  recorded_at: string;
+}
+
+export interface MovementTrailResponse {
+  ride_id: string;
+  points: TrailPoint[];
+}
+
 export const TAB_MAPPING = {
   all: "",
   active: "active",

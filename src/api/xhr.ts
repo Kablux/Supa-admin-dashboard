@@ -69,6 +69,7 @@ import {
   TransactionsResponse,
   UnsuspendRiderResponse,
   UserSummaryData,
+  MovementTrailResponse,
 } from "../types/common.types";
 
 export interface UserSummaryResponse {
@@ -246,6 +247,14 @@ export async function getTrips(
 
 export async function getTripById(tripId: string): Promise<Ride> {
   const { data } = await api.get(`/business-admin/rides/${tripId}/`);
+  return data;
+}
+
+
+
+/*** The driver's GPS trail for a ride in progress (driver_on_way, arrived, started),*/
+export async function getRideMovementTrail(rideId: string, signal?: AbortSignal): Promise<MovementTrailResponse> {
+  const { data } = await api.get<MovementTrailResponse>(`/rides/${rideId}/movement-trail/`, { signal });
   return data;
 }
 
