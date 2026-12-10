@@ -13,7 +13,7 @@ interface OverviewCardsProps {
   loading?: boolean;
 }
 
-export default function OverviewCards({
+function OverviewCards({
   items,
   maxWidth = "100%",
   loading = false,
@@ -100,3 +100,5 @@ export default function OverviewCards({
     </Box>
   );
 }
+
+export default React.memo(OverviewCards);

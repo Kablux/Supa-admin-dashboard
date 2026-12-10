@@ -12,32 +12,77 @@ import { TRIP_TAB_MAPPING } from "../types/common.types";
 import SearchFilterRow from "../components/SearchFilterRow";
 import TripsTable from "../components/trips/TripsTable";
 import TripDetailsModal from "../components/trips/TripDetailModal";
-
-import { setCurrentPage } from "../redux/slices/Trips";
 import ExportTripsModal from "../components/trips/ExportTripsData";
-import { TripFilterState } from "../components/trips/FilterModal/constants";
+import {
+  PAYMENT_METHOD_OPTIONS,
+  PERIOD_OPTIONS,
+  TRIP_STATUS_OPTIONS,
+  TripFilterState,
+} from "../components/trips/FilterModal/constants";
 import TripFilterDrawer from "../components/trips/FilterModal/TripFilterDrawer";
+import { QuerySpec, tabForValue, tabMappingValues, useUrlQueryState, validators } from "../utils/useUrlQueryState";
+
 type UITabType = keyof typeof TRIP_TAB_MAPPING;
+
+const FILTER_KEYS = [
+  "status",
+  "payment_method",
+  "driver",
+  "rider",
+  "period",
+  "created_at_after",
+  "created_at_before",
+  "start_time_after",
+  "start_time_before",
+] as const satisfies readonly (keyof TripFilterState)[];
+
+type TripQueryKey = "search" | "page" | "page_size" | (typeof FILTER_KEYS)[number];
+
+const optionValues = (options: { value: string }[]) => options.map((o) => o.value).filter(Boolean);
+
+/** Everything that defines the current view lives in the URL. */
+const TRIP_QUERY_SPEC: QuerySpec<TripQueryKey> = {
+  search: { validate: validators.text(100) },
+  page: { default: "1", validate: validators.positiveInt },
+  page_size: { default: "10", values: ["5", "10", "25"] },
+  status: { values: Array.from(new Set([...optionValues(TRIP_STATUS_OPTIONS), ...tabMappingValues(TRIP_TAB_MAPPING)])) },
+  payment_method: { values: optionValues(PAYMENT_METHOD_OPTIONS) },
+  driver: { validate: validators.text(100) },
+  rider: { validate: validators.text(100) },
+  period: { values: optionValues(PERIOD_OPTIONS) },
+  created_at_after: { validate: validators.isoDate },
+  created_at_before: { validate: validators.isoDate },
+  start_time_after: { validate: validators.isoDate },
+  start_time_before: { validate: validators.isoDate },
+};
 
 export default function TripsPage() {
   const dispatch = useAppDispatch();
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<UITabType>("all");
-  const [pageSize, setPageSize] = useState(10);
-  const [filters, setFilters] = useState<TripFilterState>({});
+  const [query, setQuery] = useUrlQueryState(TRIP_QUERY_SPEC);
+  // The tab is derived from ?status, so the tabs and the drawer always agree.
+  const activeTab = tabForValue(TRIP_TAB_MAPPING, query.status) as UITabType;
+  const searchQuery = query.search;
+  const currentPage = Number(query.page);
+  const pageSize = Number(query.page_size);
+
+  // Stable dependency for the filters object.
+  const filterKey = FILTER_KEYS.map((key) => query[key]).join("|");
+  const filters = useMemo<TripFilterState>(
+    () =>
+      Object.fromEntries(FILTER_KEYS.filter((key) => query[key]).map((key) => [key, query[key]])) as TripFilterState,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filterKey],
+  );
+
   const [exportOpen, setExportOpen] = useState(false);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const {
     items: tripList,
     totalCount,
-    currentPage,
     isLoading,
   } = useAppSelector((state) => state.trips);
   const { liveTripsSummary } = useAppSelector((state) => state.dashboard);
-
-  // Stable dependency for the filters object.
-  const filterKey = useMemo(() => JSON.stringify(filters), [filters]);
 
   useEffect(() => {
     dispatch(getDashboardStats());
@@ -48,35 +93,40 @@ export default function TripsPage() {
       fetchTrips({
         page: currentPage,
         page_size: pageSize,
-        search: searchQuery,
-        status: TRIP_TAB_MAPPING[activeTab],
+        search: searchQuery.trim() || undefined,
         ...filters,
       }),
     );
-  }, [dispatch, currentPage, pageSize, activeTab, searchQuery, filterKey]);
+  }, [dispatch, currentPage, pageSize, searchQuery, filters]);
+
+
+  useEffect(() => {
+    if (isLoading || totalCount === 0) return;
+    const lastPage = Math.max(1, Math.ceil(totalCount / pageSize));
+    if (currentPage > lastPage) setQuery({ page: lastPage }, { replace: true });
+  }, [isLoading, totalCount, pageSize, currentPage, setQuery]);
+
 
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setSearchQuery(e.target.value);
-    dispatch(setCurrentPage(1));
+    setQuery({ search: e.target.value, page: null });
   };
 
   const handleTabChange = (tab: UITabType) => {
-    setActiveTab(tab);
-    dispatch(setCurrentPage(1));
+    setQuery({ status: TRIP_TAB_MAPPING[tab], page: null });
   };
 
   const handleFiltersChange = (next: TripFilterState) => {
-    setFilters(next);
-    dispatch(setCurrentPage(1));
+    const patch = Object.fromEntries(FILTER_KEYS.map((key) => [key, next[key] ?? null]));
+    setQuery({ ...patch, page: null });
   };
 
+  // Paging replaces the history entry, so Back doesn't step through every page.
   const handleChangePage = (_: unknown, newPage: number) => {
-    dispatch(setCurrentPage(newPage + 1));
+    setQuery({ page: newPage + 1 }, { replace: true });
   };
 
   const handlePageSizeChange = (newPageSize: number) => {
-    setPageSize(newPageSize);
-    dispatch(setCurrentPage(1));
+    setQuery({ page_size: newPageSize, page: null }, { replace: true });
   };
 
   const liveStats: OverviewItem[] = [
@@ -117,7 +167,6 @@ export default function TripsPage() {
       {/* Overview Cards Block */}
       <OverviewCards items={liveStats} loading={isLoading} />
 
-      {/* Status tabs (left) + Filters trigger (right) */}
       <Box
         sx={{
           display: "flex",
@@ -210,8 +259,7 @@ export default function TripsPage() {
         isOpen={exportOpen}
         onClose={() => setExportOpen(false)}
         params={{
-          search: searchQuery || undefined,
-          status: TRIP_TAB_MAPPING[activeTab] || undefined,
+          search: searchQuery.trim() || undefined,
           ...filters,
         }}
       />

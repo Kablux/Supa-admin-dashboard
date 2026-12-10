@@ -12,7 +12,12 @@ import RiderDetailsActions from "./RiderDetailsActions";
 import DetailSection from "./shared/DetailSection";
 import { KycDocumentsSection, buildKycDocuments } from "./kyc-documents";
 
-const KYC_REVIEWABLE = ["UNDER_REVIEW", "NEEDS_RESUBMISSION"];
+import {
+  canApproveKyc as canApproveRiderKyc,
+  canRejectKyc as canRejectRiderKyc,
+  canSuspend as canSuspendRider,
+  canUnsuspend as canUnsuspendRider,
+} from "../riderEligibility";
 
 export interface RiderDetailsModalProps {
   open: boolean;
@@ -45,14 +50,11 @@ export default function RiderDetailsModal({
   const { user } = useAppSelector((state) => state.auth);
   if (!rider) return null;
 
-  // ── Eligibility ──
-  const isKycReviewable = KYC_REVIEWABLE.includes(rider.kyc_status);
-  const canApproveKyc = isKycReviewable;
-  const canRejectKyc = isKycReviewable && rider.account_status === "PENDING_APPROVAL";
-
-  const accountStatus = rider.account_status?.toUpperCase();
-  const canSuspend = accountStatus === "ACTIVE";
-  const canUnsuspend = accountStatus === "SUSPENDED";
+  // ── Eligibility (same rules as the bulk actions) ──
+  const canApproveKyc = canApproveRiderKyc(rider);
+  const canRejectKyc = canRejectRiderKyc(rider);
+  const canSuspend = canSuspendRider(rider);
+  const canUnsuspend = canUnsuspendRider(rider);
 
   const kycDocuments = buildKycDocuments(rider);
 

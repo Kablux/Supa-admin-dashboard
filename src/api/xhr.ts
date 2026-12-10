@@ -61,6 +61,7 @@ import {
   SosIncident,
   FetchPendingApprovalParams,
   PendingApprovalResponse,
+  Transaction,
   TransactionActionResponse,
   TransactionAnalytics,
   TransactionDetail,
@@ -1010,6 +1011,22 @@ export const fetchPromotionUsagesXHR = async (params: {
 export const fetchTransactionsApi = async (params?: FetchTransactionsParams): Promise<TransactionsResponse> => {
   const response = await api.get("/business-admin/transactions/", { params });
   return response.data;
+};
+
+/**
+ * Pulls rows and totals out of a transactions list response.
+ * The backend nests the page inside results[0]; a flat shape is tolerated too.
+ * Shared by the list slice and the export so they read the response the same way.
+ */
+export const unwrapTransactionsPage = (payload: TransactionsResponse) => {
+  const container = payload.results?.[0] as any;
+  const flat = payload as any;
+  return {
+    results: (container?.results || flat.results || []) as Transaction[],
+    count: payload.count || 0,
+    totalIncome: (flat.total_income || container?.total_income || "0") as string,
+    totalExpense: (flat.total_expense || container?.total_expense || "0") as string,
+  };
 };
 
 export const fetchTransactionDetailsApi = async (id: string): Promise<TransactionDetail> => {

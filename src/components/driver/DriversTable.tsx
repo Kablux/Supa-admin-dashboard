@@ -1,4 +1,4 @@
-import React from "react";
+import React, { memo, useMemo } from "react";
 import {
   Box,
   Typography,
@@ -69,6 +69,210 @@ const getKycChipStyles = (status?: string) => {
   }
 };
 
+interface DriverRowProps {
+  driver: Driver;
+  selected: boolean;
+  onViewDriver: (driverId: string) => void;
+  onSelectDriver?: (driverId: string) => void;
+}
+
+/** Memoized so toggling one checkbox re-renders one row, not the whole table. */
+const DriverRow = memo(function DriverRow({ driver, selected, onViewDriver, onSelectDriver }: DriverRowProps) {
+  const isSelected = selected;
+  const kycStyle = getKycChipStyles(driver.kyc_status);
+
+  return (
+    <TableRow
+      onClick={() => onViewDriver(driver.id)}
+      sx={{
+        cursor: "pointer",
+        backgroundColor: isSelected
+          ? "rgba(254, 185, 20, 0.04)"
+          : "transparent",
+        "&:hover": {
+          backgroundColor: isSelected
+            ? "rgba(254, 185, 20, 0.08)"
+            : "rgba(255, 255, 255, 0.025)",
+        },
+        transition: "background 0.12s",
+      }}
+    >
+      {/* Checkbox Cell */}
+      <TableCell
+        padding="checkbox"
+        onClick={(e) => e.stopPropagation()}
+        sx={{ borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))", p: 1.25 }}
+      >
+        <Checkbox
+          size="small"
+          checked={isSelected}
+          onChange={() => onSelectDriver?.(driver.id)}
+          sx={{
+            color: "var(--text-secondary)",
+            "&.Mui-checked": {
+              color: "var(--accent-gold)",
+            },
+          }}
+        />
+      </TableCell>
+
+      {/* Profile */}
+      <TableCell
+        sx={{
+          p: 1.25,
+          borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))",
+          maxWidth: 220,
+        }}
+      >
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1.25,
+          }}
+        >
+          <Avatar
+            src={(driver as any).profile_picture_url || (driver as any).profile_picture}
+            sx={{
+              width: 32,
+              height: 32,
+              fontSize: 12,
+              bgcolor: "var(--border)",
+            }}
+          >
+            {driver.full_name?.charAt(0)?.toUpperCase() || "?"}
+          </Avatar>
+
+          <Box sx={{ minWidth: 0 }}>
+            <Typography
+              sx={{
+                fontSize: 12.5,
+                fontWeight: 600,
+                color: "var(--text-primary, #FFF)",
+              }}
+              noWrap
+            >
+              {driver.full_name}
+            </Typography>
+
+            <Typography
+              sx={{
+                fontSize: 11,
+                color: "var(--text-secondary, #8A92A6)",
+              }}
+              noWrap
+            >
+              {driver.email}
+            </Typography>
+          </Box>
+        </Box>
+      </TableCell>
+
+      {/* Phone */}
+      <TableCell
+        sx={{
+          py: 1.25,
+          px: 2,
+          borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))",
+          maxWidth: 220,
+        }}
+      >
+        <Typography
+          sx={{
+            fontSize: 12,
+            color: "var(--text-primary, #FFF)",
+          }}
+        >
+          {driver.phone_number || "N/A"}
+        </Typography>
+      </TableCell>
+
+      {/* Address */}
+      <TableCell
+        sx={{
+          py: 1.25,
+          px: 2,
+          borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))",
+          maxWidth: 220,
+        }}
+      >
+        <Typography
+          sx={{
+            fontSize: 12,
+            color: "var(--text-secondary, #C1C7D0)",
+            whiteSpace: "normal",
+            lineHeight: 1.4,
+          }}
+        >
+          {driver.address || "No Address Added"}
+        </Typography>
+      </TableCell>
+
+      {/* KYC Status */}
+      <TableCell
+        sx={{
+          py: 1.25,
+          px: 2,
+          borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))",
+        }}
+      >
+        <Chip
+          label={kycStyle.label}
+          size="small"
+          sx={{
+            height: 24,
+            fontSize: 12,
+            fontWeight: 600,
+            borderRadius:"4px",
+            backgroundColor: kycStyle.backgroundColor,
+            color: kycStyle.color,
+            border: kycStyle.border,
+          }}
+        />
+      </TableCell>
+
+      {/* Completed Rides */}
+      <TableCell
+        sx={{
+          py: 1.25,
+          px: 2,
+          borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))",
+        }}
+      >
+        <Typography
+          sx={{
+            fontSize: 12,
+            fontWeight: 500,
+            color: "var(--text-primary, #FFF)",
+          }}
+        >
+          {driver.completed_rides || 0}
+        </Typography>
+      </TableCell>
+
+      {/* Rating */}
+      <TableCell
+        sx={{
+          py: 1.25,
+          px: 2,
+          borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))",
+        }}
+      >
+        <Rating
+          readOnly
+          value={parseFloat(driver.rating || "0")}
+          precision={0.5}
+          size="small"
+          sx={{
+            color: "var(--accent-gold, #FEB914)",
+            fontSize: 14,
+          }}
+        />
+      </TableCell>
+    </TableRow>
+  );
+});
+
 export default function DriversTable({
   isLoading,
   driversList,
@@ -82,12 +286,14 @@ export default function DriversTable({
   onSelectDriver,
   onSelectAll,
 }: DriversTableProps) {
+  const selectedSet = useMemo(() => new Set(selectedDriverIds), [selectedDriverIds]);
+
   const isAllSelected =
     driversList.length > 0 &&
-    driversList.every((d) => selectedDriverIds.includes(d.id));
+    driversList.every((d) => selectedSet.has(d.id));
 
   const isSomeSelected =
-    driversList.some((d) => selectedDriverIds.includes(d.id)) && !isAllSelected;
+    driversList.some((d) => selectedSet.has(d.id)) && !isAllSelected;
 
   const handleHeaderCheckboxChange = (
     event: React.ChangeEvent<HTMLInputElement>
@@ -227,202 +433,15 @@ export default function DriversTable({
             </TableHead>
 
             <TableBody>
-              {driversList.map((driver) => {
-                const isSelected = selectedDriverIds.includes(driver.id);
-                const kycStyle = getKycChipStyles(driver.kyc_status);
-
-                return (
-                  <TableRow
-                    key={driver.id}
-                    onClick={() => onViewDriver(driver.id)}
-                    sx={{
-                      cursor: "pointer",
-                      backgroundColor: isSelected
-                        ? "rgba(254, 185, 20, 0.04)"
-                        : "transparent",
-                      "&:hover": {
-                        backgroundColor: isSelected
-                          ? "rgba(254, 185, 20, 0.08)"
-                          : "rgba(255, 255, 255, 0.025)",
-                      },
-                      transition: "background 0.12s",
-                    }}
-                  >
-                    {/* Checkbox Cell */}
-                    <TableCell
-                      padding="checkbox"
-                      onClick={(e) => e.stopPropagation()}
-                      sx={{ borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))", p: 1.25 }}
-                    >
-                      <Checkbox
-                        size="small"
-                        checked={isSelected}
-                        onChange={() => onSelectDriver?.(driver.id)}
-                        sx={{
-                          color: "var(--text-secondary)",
-                          "&.Mui-checked": {
-                            color: "var(--accent-gold)",
-                          },
-                        }}
-                      />
-                    </TableCell>
-
-                    {/* Profile */}
-                    <TableCell
-                      sx={{
-                        p: 1.25,
-                        borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))",
-                        maxWidth: 220,
-                      }}
-                    >
-                      <Box
-                        sx={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 1.25,
-                        }}
-                      >
-                        <Avatar
-                          src={(driver as any).profile_picture_url || (driver as any).profile_picture}
-                          sx={{
-                            width: 32,
-                            height: 32,
-                            fontSize: 12,
-                            bgcolor: "var(--border)",
-                          }}
-                        >
-                          {driver.full_name?.charAt(0)?.toUpperCase() || "?"}
-                        </Avatar>
-
-                        <Box sx={{ minWidth: 0 }}>
-                          <Typography
-                            sx={{
-                              fontSize: 12.5,
-                              fontWeight: 600,
-                              color: "var(--text-primary, #FFF)",
-                            }}
-                            noWrap
-                          >
-                            {driver.full_name}
-                          </Typography>
-
-                          <Typography
-                            sx={{
-                              fontSize: 11,
-                              color: "var(--text-secondary, #8A92A6)",
-                            }}
-                            noWrap
-                          >
-                            {driver.email}
-                          </Typography>
-                        </Box>
-                      </Box>
-                    </TableCell>
-
-                    {/* Phone */}
-                    <TableCell
-                      sx={{
-                        py: 1.25,
-                        px: 2,
-                        borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))",
-                        maxWidth: 220,
-                      }}
-                    >
-                      <Typography
-                        sx={{
-                          fontSize: 12,
-                          color: "var(--text-primary, #FFF)",
-                        }}
-                      >
-                        {driver.phone_number || "N/A"}
-                      </Typography>
-                    </TableCell>
-
-                    {/* Address */}
-                    <TableCell
-                      sx={{
-                        py: 1.25,
-                        px: 2,
-                        borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))",
-                        maxWidth: 220,
-                      }}
-                    >
-                      <Typography
-                        sx={{
-                          fontSize: 12,
-                          color: "var(--text-secondary, #C1C7D0)",
-                          whiteSpace: "normal",
-                          lineHeight: 1.4,
-                        }}
-                      >
-                        {driver.address || "No Address Added"}
-                      </Typography>
-                    </TableCell>
-
-                    {/* KYC Status */}
-                    <TableCell
-                      sx={{
-                        py: 1.25,
-                        px: 2,
-                        borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))",
-                      }}
-                    >
-                      <Chip
-                        label={kycStyle.label}
-                        size="small"
-                        sx={{
-                          height: 24,
-                          fontSize: 12,
-                          fontWeight: 600,
-                          borderRadius:"4px",
-                          backgroundColor: kycStyle.backgroundColor,
-                          color: kycStyle.color,
-                          border: kycStyle.border,
-                        }}
-                      />
-                    </TableCell>
-
-                    {/* Completed Rides */}
-                    <TableCell
-                      sx={{
-                        py: 1.25,
-                        px: 2,
-                        borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))",
-                      }}
-                    >
-                      <Typography
-                        sx={{
-                          fontSize: 12,
-                          fontWeight: 500,
-                          color: "var(--text-primary, #FFF)",
-                        }}
-                      >
-                        {driver.completed_rides || 0}
-                      </Typography>
-                    </TableCell>
-
-                    {/* Rating */}
-                    <TableCell
-                      sx={{
-                        py: 1.25,
-                        px: 2,
-                        borderBottom: "1px solid var(--border-subtle, rgba(255,255,255,0.055))",
-                      }}
-                    >
-                      <Rating
-                        readOnly
-                        value={parseFloat(driver.rating || "0")}
-                        precision={0.5}
-                        size="small"
-                        sx={{
-                          color: "var(--accent-gold, #FEB914)",
-                          fontSize: 14,
-                        }}
-                      />
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
+              {driversList.map((driver) => (
+                <DriverRow
+                  key={driver.id}
+                  driver={driver}
+                  selected={selectedSet.has(driver.id)}
+                  onViewDriver={onViewDriver}
+                  onSelectDriver={onSelectDriver}
+                />
+              ))}
             </TableBody>
           </Table>
         </TableContainer>

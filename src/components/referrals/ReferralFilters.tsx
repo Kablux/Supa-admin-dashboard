@@ -19,7 +19,7 @@ export interface ReferralFilterState {
 
 type Period = NonNullable<ReferralFilterState["period"]>;
 
-const PERIOD_OPTIONS: { value: Period; label: string }[] = [
+export const PERIOD_OPTIONS: { value: Period; label: string }[] = [
   { value: "", label: "All time" },
   { value: "today", label: "Today" },
   { value: "yesterday", label: "Yesterday" },
@@ -93,7 +93,7 @@ export default function ReferralFilters({
   const open = Boolean(anchorEl);
 
   const handleOpen = (e: React.MouseEvent<HTMLElement>) => {
-    setDraft(filters); 
+    setDraft(filters);
     setAnchorEl(e.currentTarget);
   };
   const handleClose = () => setAnchorEl(null);
@@ -104,8 +104,6 @@ export default function ReferralFilters({
     (f.created_at_before ? 1 : 0);
 
   const activeCount = useMemo(() => countOf(filters), [filters]);
-
-  // Preset and custom range are mutually exclusive.
   const selectPeriod = (value: Period) =>
     setDraft({ period: value, created_at_after: "", created_at_before: "" });
 

@@ -7,22 +7,23 @@ import {
   approveTransaction,
   rejectTransaction,
 } from "../../api/xhrHelper";
+import { unwrapTransactionsPage } from "../../api/xhr";
 import {
   ApprovalQueueStatus,
   Transaction,
   TransactionAnalyticsResponse,
   TransactionDetail,
-  TransactionsResponse,
 } from "../../types/common.types";
 import { normalizePendingRow, PENDING_APPROVAL_STATUS } from "../../components/transactions/withdrawalConfig";
 
 export type TransactionsView = "all" | "withdrawals";
 
+
 interface TransactionsState {
   items: Transaction[];
   totalCount: number;
-  currentPage: number;
-  pageSize: number;
+  /** requestId of the newest list fetch (either endpoint); older responses that arrive late are ignored. */
+  latestRequestId: string | null;
   totalIncome: string;
   totalExpense: string;
   analytics: TransactionAnalyticsResponse | null;
@@ -30,8 +31,9 @@ interface TransactionsState {
   isLoading: boolean;
   isAnalyticsLoading: boolean;
   error: string | null;
+  /** Mirrors ?view, so approve/decline know whether to drop the row from the pending queue. */
   view: TransactionsView;
-  /** Which review queue the withdrawals view shows: awaiting approval or declined. */
+  /** Mirrors ?status in the withdrawals view: awaiting approval or declined. */
   withdrawalStatus: ApprovalQueueStatus;
   pendingWithdrawalCount: number;
   /** id of the transaction currently being approved/rejected, if any */
@@ -41,8 +43,7 @@ interface TransactionsState {
 const initialState: TransactionsState = {
   items: [],
   totalCount: 0,
-  currentPage: 1,
-  pageSize: 10,
+  latestRequestId: null,
   totalIncome: "0",
   totalExpense: "0",
   analytics: null,
@@ -82,64 +83,52 @@ const transactionsSlice = createSlice({
   name: "transactions",
   initialState,
   reducers: {
-    setCurrentPage: (state, action: PayloadAction<number>) => {
-      state.currentPage = action.payload;
-    },
-    setPageSize: (state, action: PayloadAction<number>) => {
-      state.pageSize = action.payload;
-      state.currentPage = 1;
-    },
     setAnalyticsRange: (state, action: PayloadAction<"week" | "month" | "year">) => {
       state.analyticsRange = action.payload;
     },
     setTransactionsView: (state, action: PayloadAction<TransactionsView>) => {
       state.view = action.payload;
-      state.currentPage = 1;
     },
     setWithdrawalStatus: (state, action: PayloadAction<ApprovalQueueStatus>) => {
       state.withdrawalStatus = action.payload;
-      state.currentPage = 1;
     },
   },
   extraReducers: (builder) => {
     builder
       // Fetch Transactions
-      .addCase(fetchTransactions.pending, (state) => {
+      .addCase(fetchTransactions.pending, (state, action) => {
         state.isLoading = true;
         state.error = null;
+        state.latestRequestId = action.meta.requestId;
       })
-      .addCase(fetchTransactions.fulfilled, (state, action: PayloadAction<TransactionsResponse>) => {
-        // Ignore a late response if the admin has already switched to the withdrawal queue.
-        if (state.view !== "all") return;
+      .addCase(fetchTransactions.fulfilled, (state, action) => {
+        if (action.meta.requestId !== state.latestRequestId) return;
         state.isLoading = false;
-
-        // Backend nests the page inside results[0]; tolerate a flat shape too.
-        const resultContainer = action.payload.results?.[0] as any;
-
-        state.items = resultContainer?.results || (action.payload as any).results || [];
-        state.totalCount = action.payload.count || 0;
-
-        state.totalIncome = (action.payload as any).total_income || resultContainer?.total_income || "0";
-        state.totalExpense = (action.payload as any).total_expense || resultContainer?.total_expense || "0";
+        const page = unwrapTransactionsPage(action.payload);
+        state.items = page.results;
+        state.totalCount = page.count;
+        state.totalIncome = page.totalIncome;
+        state.totalExpense = page.totalExpense;
       })
       .addCase(fetchTransactions.rejected, (state, action) => {
+        if (action.meta.requestId !== state.latestRequestId) return;
         state.isLoading = false;
         state.error = action.payload as string;
       })
       // Withdrawal requests queue (pending-approval endpoint)
-      .addCase(fetchPendingApprovals.pending, (state) => {
+      .addCase(fetchPendingApprovals.pending, (state, action) => {
         state.isLoading = true;
         state.error = null;
+        state.latestRequestId = action.meta.requestId;
       })
       .addCase(fetchPendingApprovals.fulfilled, (state, action) => {
-        // Ignore late responses for a view or queue the admin has already left.
-        const requested = action.meta.arg?.status ?? "pending_approval";
-        if (state.view !== "withdrawals" || requested !== state.withdrawalStatus) return;
+        if (action.meta.requestId !== state.latestRequestId) return;
         state.isLoading = false;
         state.items = (action.payload.results || []).map(normalizePendingRow);
         state.totalCount = action.payload.count || 0;
       })
       .addCase(fetchPendingApprovals.rejected, (state, action) => {
+        if (action.meta.requestId !== state.latestRequestId) return;
         state.isLoading = false;
         state.error = action.payload as string;
       })
@@ -182,6 +171,6 @@ const transactionsSlice = createSlice({
   },
 });
 
-export const { setCurrentPage, setPageSize, setAnalyticsRange, setTransactionsView, setWithdrawalStatus } =
+export const { setAnalyticsRange, setTransactionsView, setWithdrawalStatus } =
   transactionsSlice.actions;
 export default transactionsSlice.reducer;

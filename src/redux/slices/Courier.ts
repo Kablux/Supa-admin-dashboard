@@ -17,24 +17,24 @@ interface CourierState {
   riders: {
     data: CourierRider[];
     count: number;
-    page: number;
-    pageSize: number;
+    /** requestId of the newest fetch for this list; older responses that arrive late are ignored. */
+    latestRequestId: string | null;
     loading: boolean;
     error: string | null;
   };
   users: {
     data: CourierUser[];
     count: number;
-    page: number;
-    pageSize: number;
+    /** requestId of the newest fetch for this list; older responses that arrive late are ignored. */
+    latestRequestId: string | null;
     loading: boolean;
     error: string | null;
   };
   referrals: {
     data: CourierReferral[];
     count: number;
-    page: number;
-    pageSize: number;
+    /** requestId of the newest fetch for this list; older responses that arrive late are ignored. */
+    latestRequestId: string | null;
     loading: boolean;
     error: string | null;
   };
@@ -48,9 +48,9 @@ interface CourierState {
 }
 
 const initialState: CourierState = {
-  riders: { data: [], count: 0, page: 1, pageSize: 10, loading: false, error: null },
-  users: { data: [], count: 0, page: 1, pageSize: 10, loading: false, error: null },
-  referrals: { data: [], count: 0, page: 1, pageSize: 10, loading: false, error: null },
+  riders: { data: [], count: 0, latestRequestId: null, loading: false, error: null },
+  users: { data: [], count: 0, latestRequestId: null, loading: false, error: null },
+  referrals: { data: [], count: 0, latestRequestId: null, loading: false, error: null },
   selectedRider: null,
   kycApprovingId: null,
   kycApprovalError: null,
@@ -89,18 +89,19 @@ const courierSlice = createSlice({
   extraReducers: (builder) => {
     // ── Riders List ──
     builder
-      .addCase(fetchCourierRiders.pending, (state) => {
+      .addCase(fetchCourierRiders.pending, (state, action) => {
+        state.riders.latestRequestId = action.meta.requestId;
         state.riders.loading = true;
         state.riders.error = null;
       })
       .addCase(fetchCourierRiders.fulfilled, (state, action) => {
+        if (action.meta.requestId !== state.riders.latestRequestId) return;
         state.riders.loading = false;
         state.riders.data = action.payload.results;
         state.riders.count = action.payload.count;
-        state.riders.page = action.payload.page ?? 1;
-        state.riders.pageSize = action.payload.page_size ?? 10;
       })
       .addCase(fetchCourierRiders.rejected, (state, action) => {
+        if (action.meta.requestId !== state.riders.latestRequestId) return;
         state.riders.loading = false;
         state.riders.error =
           (action.payload as string) || action.error.message || 'Failed to fetch riders';
@@ -203,18 +204,19 @@ const courierSlice = createSlice({
       
     // ── Users List ──
     builder
-      .addCase(fetchCourierUsers.pending, (state) => {
+      .addCase(fetchCourierUsers.pending, (state, action) => {
+        state.users.latestRequestId = action.meta.requestId;
         state.users.loading = true;
         state.users.error = null;
       })
       .addCase(fetchCourierUsers.fulfilled, (state, action) => {
+        if (action.meta.requestId !== state.users.latestRequestId) return;
         state.users.loading = false;
         state.users.data = action.payload.results;
         state.users.count = action.payload.count;
-        state.users.page = action.payload.page ?? 1;
-        state.users.pageSize = action.payload.page_size ?? 10;
       })
       .addCase(fetchCourierUsers.rejected, (state, action) => {
+        if (action.meta.requestId !== state.users.latestRequestId) return;
         state.users.loading = false;
         state.users.error =
           (action.payload as string) || action.error.message || 'Failed to fetch users';
@@ -222,18 +224,19 @@ const courierSlice = createSlice({
 
     // ── Referrals List ──
     builder
-      .addCase(fetchCourierReferrals.pending, (state) => {
+      .addCase(fetchCourierReferrals.pending, (state, action) => {
+        state.referrals.latestRequestId = action.meta.requestId;
         state.referrals.loading = true;
         state.referrals.error = null;
       })
       .addCase(fetchCourierReferrals.fulfilled, (state, action) => {
+        if (action.meta.requestId !== state.referrals.latestRequestId) return;
         state.referrals.loading = false;
         state.referrals.data = action.payload.results;
         state.referrals.count = action.payload.count;
-        state.referrals.page = action.payload.page ?? 1;
-        state.referrals.pageSize = action.payload.page_size ?? 10;
       })
       .addCase(fetchCourierReferrals.rejected, (state, action) => {
+        if (action.meta.requestId !== state.referrals.latestRequestId) return;
         state.referrals.loading = false;
         state.referrals.error =
           (action.payload as string) || action.error.message || 'Failed to fetch referrals';

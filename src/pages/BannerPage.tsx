@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import AddIcon from "@mui/icons-material/Add";
 import Box from "@mui/material/Box";
 import Alert from "@mui/material/Alert";
@@ -7,9 +7,7 @@ import Typography from "@mui/material/Typography";
 import { loadBanners, toggleBannerActive, removeBanner } from "../api/xhrHelper";
 import AppButton from "../components/common/AppButton";
 import { useAppDispatch, useAppSelector } from "../redux/hooks";
-import { setAudienceFilter, setActiveFilter, setPage, setPageSize } from "../redux/slices/Banner";
-import { setSearch } from "../redux/slices/Banner";
-import { Banner } from "../types/common.types";
+import { Banner, BannerAudience, BannersQueryParams } from "../types/common.types";
 import SearchFilterRow from "../components/SearchFilterRow";
 import BannerFilters from "../components/banners/BannerFilters";
 import BannerPreviewDialog from "../components/banners/BannerPreviewDialog";
@@ -17,20 +15,43 @@ import BannerTable from "../components/banners/BannerTable";
 import DeleteBannerDialog from "../components/banners/DeleteBannerDialog";
 import { TablePagination } from "@mui/material";
 import BannerFormModal from "../components/banners/modal/BannerFormModal";
+import { QuerySpec, useUrlQueryState, validators } from "../utils/useUrlQueryState";
+import { deleteBannerById } from "../api/xhr";
+import { useRowSelection } from "../utils/useRowSelection";
+import { BulkResult } from "../utils/runBulk";
+import BulkActionBar, { BulkActionButton } from "../components/common/BulkActionBar";
+import BulkActionDialog from "../components/common/BulkActionDialog";
+import DeleteOutlinedIcon from "@mui/icons-material/DeleteOutlined";
 
+/** One request per banner, called directly (not via the thunk) so a run doesn't re-render per item. */
+const deleteBanner = (banner: Banner) => deleteBannerById(banner.id);
+const bannerId = (banner: Banner) => banner.id;
+const bannerLabel = (banner: Banner) =>
+  [banner.title || "Untitled banner", banner.is_active ? "active" : "inactive"].join(" · ");
 
+const BANNER_AUDIENCES: readonly BannerAudience[] = ["all", "rider", "driver"];
+
+/** Everything that defines the current list lives in the URL*/
+const BANNER_QUERY_SPEC: QuerySpec<"search" | "audience" | "is_active" | "page" | "page_size"> = {
+  search: { validate: validators.text(100) },
+  audience: { values: BANNER_AUDIENCES },
+  is_active: { values: ["true", "false"] },
+  page: { default: "1", validate: validators.positiveInt },
+  page_size: { default: "10", values: ["5", "10", "25"] },
+};
 
 export default function BannersPage(): React.ReactElement {
   const dispatch = useAppDispatch();
+  const [query, setQuery] = useUrlQueryState(BANNER_QUERY_SPEC);
+  const search = query.search;
+  const audienceFilter = query.audience as BannerAudience | "";
+  const activeFilter: boolean | "" = query.is_active === "" ? "" : query.is_active === "true";
+  const currentPage = Number(query.page);
+  const pageSize = Number(query.page_size);
 
   const {
     list,
     count,
-    currentPage,
-    pageSize,
-    search,
-    audienceFilter,
-    activeFilter,
     listStatus,
     mutateStatus,
     error,
@@ -43,22 +64,54 @@ export default function BannersPage(): React.ReactElement {
 
   const isLoading = listStatus === "loading";
   const totalPages = Math.ceil(count / pageSize);
-  const isFiltered = Boolean(
-    search || audienceFilter || activeFilter !== ""
+  const isFiltered = Boolean(search || audienceFilter || activeFilter !== "");
+
+  const listParams = useMemo<BannersQueryParams>(
+    () => ({
+      page: currentPage,
+      page_size: pageSize,
+      search: search.trim() || undefined,
+      audience: audienceFilter || undefined,
+      is_active: activeFilter === "" ? undefined : activeFilter,
+    }),
+    [currentPage, pageSize, search, audienceFilter, activeFilter],
   );
 
   const reload = useCallback(() => {
-    dispatch(loadBanners());
-  }, [dispatch]);
+    dispatch(loadBanners(listParams));
+  }, [dispatch, listParams]);
 
   useEffect(() => {
-    dispatch(loadBanners());
-  }, [dispatch, currentPage,pageSize, search, audienceFilter, activeFilter]);
+    reload();
+  }, [reload]);
 
-  const handleEdit = (banner: Banner) => {
+
+  useEffect(() => {
+    if (isLoading || count === 0) return;
+    const lastPage = Math.max(1, Math.ceil(count / pageSize));
+    if (currentPage > lastPage) setQuery({ page: lastPage }, { replace: true });
+  }, [isLoading, count, pageSize, currentPage, setQuery]);
+
+  // ── Bulk delete ──
+  const pageIds = useMemo(() => list.map(bannerId), [list]);
+  const selection = useRowSelection(pageIds, JSON.stringify(listParams));
+  const { deselect } = selection;
+  const pickedBanners = useMemo(() => list.filter((b) => selection.selected.has(b.id)), [list, selection.selected]);
+  const pickedActive = pickedBanners.filter((b) => b.is_active).length;
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+
+  const handleBulkFinished = useCallback(
+    (result: BulkResult<Banner>) => {
+      deselect(result.succeeded.map(bannerId));
+      reload();
+    },
+    [deselect, reload],
+  );
+
+  const handleEdit = useCallback((banner: Banner) => {
     setEditTarget(banner);
     setFormOpen(true);
-  };
+  }, []);
 
   const handleFormClose = () => {
     setFormOpen(false);
@@ -66,7 +119,7 @@ export default function BannersPage(): React.ReactElement {
     reload();
   };
 
-  const handleToggleActive = async (
+  const handleToggleActive = useCallback(async (
     event: React.MouseEvent,
     banner: Banner
   ) => {
@@ -82,7 +135,7 @@ export default function BannersPage(): React.ReactElement {
     );
 
     setTogglingId(null);
-  };
+  }, [dispatch]);
 
   const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
@@ -91,10 +144,9 @@ export default function BannersPage(): React.ReactElement {
     setDeleteTarget(null);
   };
 
+  
   const clearFilters = () => {
-    dispatch(setSearch(""));
-    dispatch(setAudienceFilter(""));
-    dispatch(setActiveFilter(""));
+    setQuery({ search: null, audience: null, is_active: null, page: null });
   };
 
   return (
@@ -105,13 +157,13 @@ export default function BannersPage(): React.ReactElement {
         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 2 }}>
         <Box className="md:max-w-3xl w-full" >
       {/* ── Filters bar ── */}
-      
+
       <SearchFilterRow
               value={search}
-              onChange={e => dispatch(setSearch(e.target.value))}
+              onChange={(e) => setQuery({ search: e.target.value, page: null })}
               placeholder="Search for a banner by name or email"
             />
-         
+
         </Box>
         <AppButton
           startIcon={<AddIcon />}
@@ -168,7 +220,7 @@ export default function BannersPage(): React.ReactElement {
           >
             <Typography
               sx={{
-                 
+
                 fontWeight: 600,
                 color: "var(--text-primary)",
               }}
@@ -213,17 +265,35 @@ export default function BannersPage(): React.ReactElement {
           </Box>
 
           <BannerFilters
-           
+
             audienceFilter={audienceFilter}
             activeFilter={activeFilter}
-            onAudienceChange={(value) =>
-              dispatch(setAudienceFilter(value))
-            }
-            onActiveChange={(value) => dispatch(setActiveFilter(value))}
+            onAudienceChange={(value) => setQuery({ audience: value, page: null })}
+            onActiveChange={(value) => setQuery({ is_active: value === "" ? null : String(value), page: null })}
           />
         </Box>
 
+        {/* Bulk delete for the selected banners */}
+        {pickedBanners.length > 0 && (
+          <Box sx={{ px: 2.5, pt: 2 }}>
+            <BulkActionBar count={pickedBanners.length} noun="banner" onClear={selection.clear}>
+              <BulkActionButton
+                label="Delete"
+                tone="danger"
+                icon={<DeleteOutlinedIcon sx={{ fontSize: 16 }} />}
+                eligible={pickedBanners.length}
+                onClick={() => setBulkDeleteOpen(true)}
+              />
+            </BulkActionBar>
+          </Box>
+        )}
+
         <BannerTable
+          selectedIds={selection.selected}
+          allSelected={selection.allSelected}
+          someSelected={selection.someSelected}
+          onToggleRow={selection.toggle}
+          onTogglePage={selection.setPage}
           list={list}
           isLoading={isLoading}
           isFiltered={isFiltered}
@@ -239,50 +309,31 @@ export default function BannersPage(): React.ReactElement {
           }}
         />
 
-        {totalPages > 1 && (
-          <Box
+        {/* Shown whenever there are banners, so rows-per-page stays reachable even on a single page. */}
+        {count > 0 && (
+          <TablePagination
+            component="div"
+            count={count}
+            // Clamped so MUI never sees an out-of-range page while a past-the-end link snaps back.
+            page={Math.min(currentPage, totalPages) - 1}
+            // Paging replaces the history entry, so Back doesn't step through every page.
+            onPageChange={(_, newPage) => setQuery({ page: newPage + 1 }, { replace: true })}
+            rowsPerPage={pageSize}
+            onRowsPerPageChange={(e) =>
+              setQuery({ page_size: parseInt(e.target.value, 10), page: null }, { replace: true })
+            }
+            rowsPerPageOptions={[5, 10, 25]}
+            labelDisplayedRows={({ from, to, count: total }) =>
+              `${from}–${to} of ${total.toLocaleString()} banner${total === 1 ? "" : "s"}`
+            }
+            // Stay mounted while a page loads (no flicker); just block double-clicks.
+            disabled={isLoading}
             sx={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              px: 2.5,
-              py: 1.75,
+              color: "var(--text-secondary, #C1C7D0)",
+              "& .MuiTablePagination-actions": { color: "var(--accent-gold)" },
               borderTop: "1px solid var(--border)",
             }}
-          >
-            <Typography
-              sx={{
-                fontSize: 12.5,
-                color: "var(--text-muted)",
-              }}
-            >
-              Showing {((currentPage - 1) * pageSize) + 1}–
-              {Math.min(currentPage * pageSize, count)} of{" "}
-              {count.toLocaleString()} banners
-            </Typography>
-
-            
-              {!isLoading && list.length > 0 && (
-                   <TablePagination
-  component="div"
-  count={count} 
-  page={currentPage - 1} 
-  onPageChange={(_, newPage) => {
-    dispatch(setPage(newPage + 1)); 
-  }}
-  rowsPerPage={pageSize}
-  onRowsPerPageChange={(e) => {
-    dispatch(setPageSize(parseInt(e.target.value, 10)));
-  }}
-  rowsPerPageOptions={[5, 10, 25]}
-  sx={{
-    color: "var(--text-secondary, #C1C7D0)",
-    "& .MuiTablePagination-actions": { color: "var(--accent-gold)" },
-    borderTop: "1px solid rgba(255,255,255,0.05)",
-  }}
-/>
-                  )}
-          </Box>
+          />
         )}
       </Box>
 
@@ -297,6 +348,28 @@ export default function BannersPage(): React.ReactElement {
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDeleteConfirm}
         loading={mutateStatus === "loading" && Boolean(deleteTarget)}
+      />
+
+      <BulkActionDialog<Banner>
+        open={bulkDeleteOpen}
+        onClose={() => setBulkDeleteOpen(false)}
+        title="Delete banners"
+        verb="Delete"
+        runningVerb="Deleting"
+        doneVerb="deleted"
+        tone="danger"
+        noun="banner"
+        items={pickedBanners}
+        getId={bannerId}
+        getLabel={bannerLabel}
+        description={`This permanently deletes the banners below and can't be undone.${
+          pickedActive > 0
+            ? ` ${pickedActive} of them ${pickedActive === 1 ? "is" : "are"} live and will disappear from the app straight away.`
+            : ""
+        }`}
+        confirmPhrase="DELETE"
+        runOne={deleteBanner}
+        onFinished={handleBulkFinished}
       />
 
       <BannerPreviewDialog
