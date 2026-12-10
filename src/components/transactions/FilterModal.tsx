@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Drawer,
   Box,
@@ -24,6 +24,52 @@ interface TransactionsFilterModalProps {
   onApplyFilters: (newFilters: TransactionFilterState) => void;
   onResetFilters: () => void;
 }
+
+type FilterOption = { value: string; label: string };
+
+/** Drawer options per filter. Also used to validate the matching URL params on the Transactions page. */
+export const TRANSACTION_FILTER_OPTIONS = {
+  status: [
+    { value: "pending_approval", label: "Awaiting Approval" },
+    { value: "success", label: "Successful" },
+    { value: "pending", label: "Pending" },
+    { value: "expired", label: "Expired" },
+    { value: "failed", label: "Failed" },
+    { value: "rejected", label: "Declined" },
+  ],
+  direction: [
+    { value: "credit", label: "Credit" },
+    { value: "debit", label: "Debit" },
+  ],
+  type: [
+    { value: "topup", label: "Top Up" },
+    { value: "withdrawal_fee", label: "Withdrawal Fee" },
+    { value: "platform_fee", label: "Platform Fee" },
+    { value: "admin_adjustment", label: "Admin Adjustment" },
+    { value: "refund", label: "Refund" },
+    { value: "payout", label: "Payout (Withdrawal)" },
+    { value: "bonus", label: "Bonus" },
+    { value: "ride_payment", label: "Ride Payment" },
+  ],
+  user_role: [
+    { value: "rider", label: "Rider" },
+    { value: "driver", label: "Driver" },
+  ],
+  channel: [
+    { value: "card", label: "Card" },
+    { value: "bank_transfer", label: "Bank Transfer" },
+    { value: "wallet", label: "Wallet" },
+    { value: "system", label: "System" },
+  ],
+} satisfies Record<string, FilterOption[]>;
+
+// MUI Select needs MenuItems as direct children, so this returns an array rather than a component.
+const renderOptions = (options: FilterOption[]) =>
+  options.map((o) => (
+    <MenuItem key={o.value} value={o.value}>
+      {o.label}
+    </MenuItem>
+  ));
 
 const selectSx = {
   color: "var(--text-primary)",
@@ -62,6 +108,11 @@ export default function TransactionsFilterModal({
   onResetFilters,
 }: TransactionsFilterModalProps) {
   const [localFilters, setLocalFilters] = useState<TransactionFilterState>(filters);
+
+  // Start each opening from the applied filters (they can change via Back/Forward or a shared link).
+  useEffect(() => {
+    if (open) setLocalFilters(filters);
+  }, [open, filters]);
 
   const handleChange = (field: keyof TransactionFilterState, value: string) => {
     setLocalFilters((prev) => ({
@@ -135,12 +186,7 @@ export default function TransactionsFilterModal({
                 sx={selectSx}
               >
                 <MenuItem value=""><em>All Statuses</em></MenuItem>
-                <MenuItem value="pending_approval">Awaiting Approval</MenuItem>
-                <MenuItem value="success">Successful</MenuItem>
-                <MenuItem value="pending">Pending</MenuItem>
-                <MenuItem value="expired">Expired</MenuItem>
-                <MenuItem value="failed">Failed</MenuItem>
-                <MenuItem value="rejected">Declined</MenuItem>
+                {renderOptions(TRANSACTION_FILTER_OPTIONS.status)}
               </Select>
             </FormControl>
 
@@ -154,8 +200,7 @@ export default function TransactionsFilterModal({
                 sx={selectSx}
               >
                 <MenuItem value=""><em>All Directions</em></MenuItem>
-                <MenuItem value="credit">Credit</MenuItem>
-                <MenuItem value="debit">Debit</MenuItem>
+                {renderOptions(TRANSACTION_FILTER_OPTIONS.direction)}
               </Select>
             </FormControl>
 
@@ -169,14 +214,7 @@ export default function TransactionsFilterModal({
                 sx={selectSx}
               >
                 <MenuItem value=""><em>All Types</em></MenuItem>
-                <MenuItem value="topup">Top Up</MenuItem>
-                <MenuItem value="withdrawal_fee">Withdrawal Fee</MenuItem>
-                <MenuItem value="platform_fee">Platform Fee</MenuItem>
-                <MenuItem value="admin_adjustment">Admin Adjustment</MenuItem>
-                <MenuItem value="refund">Refund</MenuItem>
-                <MenuItem value="payout">Payout (Withdrawal)</MenuItem>
-                <MenuItem value="bonus">Bonus</MenuItem>
-                <MenuItem value="ride_payment">Ride Payment</MenuItem>
+                {renderOptions(TRANSACTION_FILTER_OPTIONS.type)}
               </Select>
             </FormControl>
 
@@ -205,8 +243,7 @@ export default function TransactionsFilterModal({
                 sx={selectSx}
               >
                 <MenuItem value=""><em>All Roles</em></MenuItem>
-                <MenuItem value="rider">Rider</MenuItem>
-                <MenuItem value="driver">Driver</MenuItem>
+                {renderOptions(TRANSACTION_FILTER_OPTIONS.user_role)}
               </Select>
             </FormControl>
 
@@ -222,10 +259,7 @@ export default function TransactionsFilterModal({
                     <MenuItem value="">
                       <em>All Channels</em>
                     </MenuItem>
-                    <MenuItem value="card">Card</MenuItem>
-                    <MenuItem value="bank_transfer">Bank Transfer</MenuItem>
-                    <MenuItem value="wallet">Wallet</MenuItem>
-                    <MenuItem value="system">System</MenuItem>
+                    {renderOptions(TRANSACTION_FILTER_OPTIONS.channel)}
                   </Select>
                 </FormControl>
 
